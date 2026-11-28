@@ -2,10 +2,7 @@
 
 The maintained reference for the implemented backend: ASP.NET Core/.NET 8,
 EF Core/Npgsql and PostgreSQL, with explicit Google Cloud Storage operations.
-Source audit: `7903f7e294f670acf44fa8545212bba749607d4f`. See the
-[documentation audit report](issue_83_report.md) for verification and known gaps.
-Frontend workflows and native tooling are documented in the
-[frontend guide](../frontend/src/README.md) and [script guide](../frontend/scripts/README.md).
+
 
 ## Contents
 
@@ -837,9 +834,7 @@ has no configuration switch selecting a fake provider. The frontend's separate
 [fake-provider persistence/deployment harness](../frontend/src/README.md) additionally
 uses a dedicated test API/database, full Godot quit/reopen and recovery checks.
 This is simulated cloud behavior, not live GCP validation. No real provisioning or
-deletion is required for normal tests or this documentation audit. Executed results,
-skips and environment limits belong in the [audit report](issue_83_report.md), not
-as historical guarantees in these reproducible instructions.
+deletion is required for normal tests or this documentation.
 
 ## Current limitations
 
