@@ -2,13 +2,12 @@
 
 **Blacksmith** is a proof of concept for an interactive isometric cloud architecture editor built with [Godot 4](https://godotengine.org/) and [godot_dart](https://github.com/fuzzybinary/godot_dart), backed by an **ASP.NET Core 8 API** and **PostgreSQL**.
 
-Development is **Google Cloud–first**: Google Cloud Storage bucket creation is implemented and has been manually tested against a real GCP project. The architecture is designed to remain extensible, but AWS and Azure are **not implemented**.
+Development is **Google Cloud–first**: explicit Google Cloud Storage deployment, verification and empty-bucket deletion are implemented alongside database-only saving. AWS and Azure are **not implemented**.
 
 Project documentation:
 
-- [Backend architecture and API contracts](docs/backend/current-architecture.md).
-- [Whole-project architecture and ASCII diagrams](project_architecture.md).
-- [Google Cloud Storage smoke test results and verification limits](gcs_smoke_test_report.md).
+- [Backend architecture, API contracts, lifecycle and development](backend/README.md).
+- [Frontend workflows](frontend/src/README.md) and [development scripts](frontend/scripts/README.md).
 
 ---
 
@@ -36,7 +35,7 @@ https://github.com/user-attachments/assets/6a8570f7-8b87-4de8-8a9c-fb4c8ad4aaca
 <img width="1774" height="887" alt="image" src="https://github.com/user-attachments/assets/cd20bf5d-c839-4efb-bea7-4e1ba2198933" />
 
 
-*Conceptual overview: the illustration includes future components as well as current ones. In the current code, the cloud contract belongs to `CloudServices.Core` and its implementation to `Providers.GoogleCloud`, outside `Blacksmith.Application`. The resource type catalog is read-only; provider/metadata fields and the combined provisioning workflow shown in the image are future concepts. See the [source-based ASCII diagrams](project_architecture.md) for the implemented structure.*
+*Conceptual illustration: consult the [backend dependency and database diagrams](backend/README.md#architecture-and-project-structure) for the implemented structure. Application owns the current provisioning/deletion ports, GoogleCloud implements them, and Core retains a disabled legacy contract. The generic catalog is read-only and does not itself select a provider.*
 
 ### Current implementation
 
@@ -45,68 +44,40 @@ https://github.com/user-attachments/assets/6a8570f7-8b87-4de8-8a9c-fb4c8ad4aaca
 | Frontend | Godot 4 + Dart (`godot_dart`), default `Isometric3DGrid`, shared `IsomapGridBloc`; legacy 2D `AppRoot`/`IsoMapGrid`/`MenuOverlay` |
 | HTTP API | ASP.NET Core 8 (`CloudServices.Api`) |
 | Application | `Blacksmith.Application` services, DTOs, and repository interfaces |
-| Domain | `Blacksmith.Domain`: `DesignEntity`, `ResourceEntity`, `ResourceTypeEntity` |
+| Domain | `Blacksmith.Domain`: Designs, Resources, catalog, configuration and lifecycle records |
 | Infrastructure | `Blacksmith.Infrastructure`: EF Core, Npgsql, repositories, migrations |
-| Cloud integration | `CloudServices.Core` interface + `Providers.GoogleCloud` adapter |
+| Cloud integration | Application provider ports + `Providers.GoogleCloud` adapter; retained legacy Core interface |
 | Database | PostgreSQL 16; pgAdmin 4 for development |
 | Cloud provider | Google Cloud Storage (GCP only at present) |
 
-The backend uses a **layered architecture with ports-and-adapters principles**. The persistence use cases go through application services and repository ports; the original Cloud Storage endpoint uses its existing `ICloudStorageService` contract and Google Cloud adapter. This is **not yet a fully unified hexagonal cloud-provisioning workflow**.
+The backend uses a **layered architecture with ports-and-adapters principles**.
+Controllers call application services; persistence ports are implemented with EF
+Core/Npgsql. Explicit cloud commands commit their durable intent before calling
+Google, then record their outcome separately. Saving and opening Designs do not
+provision cloud resources.
 
-### Key API endpoints
+### Backend capabilities
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /designs`, `GET /designs` | Create and list designs |
-| `GET /designs/{id}`, `PUT /designs/{id}`, `DELETE /designs/{id}` | Manage a design; deletion atomically removes undeployed resources; deployment history blocks deletion |
-| `GET /designs/{id}/resources` | List resources belonging to one design |
-| `POST /resources`, `GET /resources` | Persist resources and list all resources |
-| `GET /resources/{id}`, `PUT /resources/{id}`, `DELETE /resources/{id}` | Read, update, or delete a stored resource |
-| `GET /resource-types`, `GET /resource-types/{id}` | Read the generic resource type catalog |
-| `GET /cloud_services/ping` | Check the cloud controller endpoint |
-| `POST /cloud_services/create-bucket` | Retired (410); use authorized Save & Deploy |
-| `GET /db/ping` | Database health endpoint |
+- Create, list and update Designs; persist Resources with required Design ownership
+  and unique Design/tile occupancy.
+- Read the six-entry generic catalog and retain legacy Resource DTO compatibility.
+- Save Cloud Storage v1 configuration through conditional aggregate writes, then
+  restore canonical Resource/configuration data using the existing frontend.
+- Explicitly Save & Deploy one bucket with reviewed target/consent, or reconcile
+  an uncertain outcome. HTTP 200 alone is not evidence of cloud success.
+- Explicitly delete one owned **empty** bucket with a durable receipt, including
+  recovery when the bucket is already absent. Local Resource/Design DELETE never
+  contacts Google and refuses deployment history that requires this workflow.
 
-### Domain and persistence
+The [single backend reference](backend/README.md) contains every route, request
+shape, ETag/precondition, policy, transaction boundary and recovery procedure.
+The old `/cloud_services/create-bucket` route is retired (`410`), not a provisioning
+shortcut. Backend startup does not apply database migrations.
 
-Existing Cloud Storage Resources also support a dedicated **Save-only configuration API**:
-`GET` / `PUT /resources/{resourceId}/configuration`. It validates and stores a v1
-JSON document without changing metadata CRUD contracts or provisioning GCP resources.
-See the [configuration API contract](docs/backend/resource-configuration-api.md) for
-fields, canonical defaults, limits and migration prerequisites. The 3D editor now
-provides a Cloud Storage JSON configuration dialog and restores saved configurations.
-
-Explicit local **Save & Deploy** is available for one Cloud Storage resource after target review,
-consent and backend authorization. Ordinary Save and Open never provision Google resources.
-See the [deployment API and recovery contract](docs/backend/storage-deployment.md) for
-default-off configuration, migration prerequisites, ownership checks and retry limitations.
-
-The backend also supports [explicit deletion of a Resource and its empty GCP bucket](docs/backend/storage-deletion.md),
-with dedicated consent, ownership verification and durable recovery. This is a separate API workflow;
-ordinary Resource/Design DELETE remains local-only. No deletion UI is added yet.
-
-The backend also provides [atomic configured Resource persistence](docs/backend/resource-persistence-api.md):
-client UUIDs, conditional writes, per-resource revisions, unique Design/tile occupancy,
-and opt-in complete configuration read-back. The frontend uses these aggregate reads
-to restore multiple Cloud Storage placements, including saved configurations.
-
-- A **Design** contains zero or more **Resources**.
-- Every persisted **Resource** belongs to exactly one **Design**.
-- Deleting a **Design** atomically removes its resources and configurations if no deployment history exists. Any deployment history blocks deletion (`409`); cloud resources are never deleted by this action.
-- Each resource may reference a **ResourceType**. This reference is currently optional to preserve unknown historical resource types.
-- The initial generic resource catalog contains `virtual-machine`, `storage`, `database`, `network`, `gateway`, and `load-balancer`.
-- Existing resource type strings remain supported for backward compatibility.
-- EF Core database migrations are applied deliberately; the API does **not** automatically apply them at startup.
-
-**Integration boundary:** With an active Design, select an empty tile and choose
-Cloud Storage from either palette to open its JSON configuration dialog.
-**Save configuration** atomically persists metadata and configuration through the
-Resource API/PostgreSQL; its cube appears only after canonical read-back succeeds.
-Selecting a Cloud Storage tile and choosing Cloud Storage again edits that same
-Resource ID/revision. **Open** restores multiple placements and their configurations
-after a complete application restart. These operations do not provision GCP resources.
-The other three GCP representations keep their local placement behavior. Replacing
-a persisted kind or deleting it through Save remains unsupported.
+The current API is for a trusted local operator: it has no user authentication or
+per-user Design filtering. Cloud mutations are off by default and require Development
+mode, approved projects and consent; no deployment token is required. The frontend's
+other GCP visual representations remain local and are not deployable services.
 
 ---
 
@@ -116,9 +87,9 @@ See the [frontend script guide](frontend/scripts/README.md) for `dev.sh build`,
 `host-build`, `run`, `test`, `check` and `preview`, including the host/container
 Dart configuration limitation.
 
-See [local startup and the five-cycle non-cloud smoke test](docs/local-smoke-test.md)
-for host/container terminal contexts, port 5100 diagnostics, safe dependency refresh,
-deployment-state semantics and isolated regression commands.
+See [backend local startup](backend/README.md#local-development-and-database-migrations)
+for container context, port 5100, credential mounts and deliberate schema preparation.
+The [frontend workflow](frontend/src/README.md) covers isolated native regressions.
 
 On the Ubuntu host, open the Godot editor without a deployment token:
 
@@ -228,8 +199,8 @@ reserve no layout width or height; camera framing uses the actual render viewpor
 and includes maximum cube height even on an empty board, so placement does not
 change the zoom. Full application restart clears in-memory placements
 and active Design selection; use Open to load a previously saved Design. See
-[the Issue #44 report](issue_44_report.md) for contracts, safeguards and the real
-PostgreSQL / close-and-reopen validation.
+[the persistence workflow](frontend/src/README.md#explicit-multi-resource-persistence)
+for save/read-back safeguards and isolated close-and-reopen checks.
 
 ---
 
@@ -252,88 +223,42 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
 
 ### Backend Devcontainer
 
-- **.NET 8 SDK**.
-- **Google Cloud CLI**.
-- Environment configuration through `ASPNETCORE_URLS`, `GOOGLE_APPLICATION_CREDENTIALS`, and `ConnectionStrings__BlacksmithDb`.
-- Dependency installation through `postCreateCommand` and `scripts/install_dependencies.sh`.
-- Bind-mounted repository and access to the Compose network `backend_default`.
-- GCP service-account credentials mounted **read-only from outside the Git repository**; no private key belongs in the repository.
+The .NET 8 SDK devcontainer joins the PostgreSQL/pgAdmin Compose network and
+forwards API port 5100. Its setup installs gcloud separately; dependency restore,
+credential-file preparation and schema migration remain explicit steps. The
+read-only ADC mount is declared unconditionally, including for DB-only work.
 
-The current backend configuration declares this bind mount unconditionally. Before creating or rebuilding the container, place a valid credential file at `~/.config/blacksmith/gcp-service-account.json` on the host. Protect the directory with mode `0700` and the file with mode `0600`. Inside the container, `GOOGLE_APPLICATION_CREDENTIALS` points to `/run/secrets/blacksmith/gcp-service-account.json`. A missing host file can prevent the configured container from starting.
-
-After setup, check `dotnet --version` and `gcloud --version`; the initial rebuild did not automatically finish the CLI installation during the smoke test. The existing dependency script may require interactive package-installation confirmation.
-
-### Docker Compose services
-
-The backend's `docker-compose.yml` provides:
-
-| Service | Image | Host port |
-| --- | --- | --- |
-| PostgreSQL | `postgres:16` | `5432` |
-| pgAdmin | `dpage/pgadmin4:8` | `8081` |
-
-From `backend/` on the development host:
-
-```bash
-docker compose config --services
-docker compose up -d
-docker compose ps
-```
-
-To validate the backend from its devcontainer terminal:
-
-```bash
-cd /workspaces/backend
-dotnet build BlacksmithBackend.sln --configuration Release
-dotnet test BlacksmithBackend.sln --configuration Release --no-build
-```
-
-**Testing note:** Some PostgreSQL-specific integration tests are skipped unless their isolated PostgreSQL test environment is configured. The project also includes `backend/scripts/test-postgresql.sh` for those tests. Do not run destructive migration tests against the development database.
-
-### Running the API locally
-
-Inside the backend devcontainer:
-
-```bash
-cd /workspaces/backend
-dotnet run --project src/CloudServices.Api --urls http://0.0.0.0:5100
-```
-
-From another terminal in that container:
-
-```bash
-curl -i http://localhost:5100/cloud_services/ping
-```
-
-**Port alignment:** The retained explicit cloud client defaults to `http://localhost:5100`, matching the documented manual devcontainer smoke test. Set the API bind address and client URL consistently before explicit frontend-to-backend tests. Placement makes no backend request after a Design is active; the previous bucket smoke test did not validate Godot connectivity.
+Follow [backend setup and migration instructions](backend/README.md#local-development-and-database-migrations)
+for exact paths, environment keys, Compose services, startup and health checks.
+Use [isolated backend tests](backend/README.md#testing), never destructive migration
+tests against the development database. PostgreSQL-specific tests explicitly skip
+unless their separate test environment is configured.
 
 ---
 
-## ☁️ Google Cloud Storage smoke test
+## ☁️ Explicit Cloud Storage lifecycle
 
-The historical bucket-creation API has been manually verified using the current backend and a real GCP service account.
+Ordinary Save persists intent; **Save & Deploy** additionally attempts Google
+provisioning. **Check deployment** verifies the recorded target without creating
+it. Empty-bucket deletion is a separate backend command with its own consent,
+revision and recovery receipt. These operations are not whole-architecture
+synchronization or continuous monitoring.
 
-```http
-POST /cloud_services/create-bucket?projectId=<PROJECT_ID>&bucketName=<BUCKET_NAME>
-```
-
-The user obtained a successful HTTP `200` response for a real bucket creation request through the existing **HTTP → controller → Google Cloud SDK → Cloud Storage** path. Independent checks also confirmed a successful backend build, API startup, authentication, and the required project permissions.
-
-The user deleted the temporary bucket before independent bucket-metadata verification. The later GCS metadata request returned `404`, consistent with that deletion, so the bucket's historical location and project ownership were not independently confirmed from its metadata. See the [smoke test report](gcs_smoke_test_report.md) for the evidence and its limits.
-
-It does **not** verify deploying a whole architecture design or automatically synchronizing PostgreSQL resources with cloud resources.
-
-**Caution:** Bucket creation changes real cloud resources and may incur charges. The current API omits location and storage class; Google Cloud's defaults are `US` and `STANDARD`. Those are expected defaults, not verified metadata for the deleted test bucket. Confirm the target project, name, location and potential cost before creation, and clean up temporary resources deliberately after verification.
+See [the backend lifecycle contract](backend/README.md#cloud-storage-lifecycle)
+for ownership checks, ADC/IAM prerequisites, leases, retries and cleanup safeguards.
+Current reproducible tests use simulated providers; no historical smoke test of the
+retired endpoint establishes the behavior of the present lifecycle.
 
 ---
 
 ## 🧭 Roadmap and current limitations
 
-- Add a separately approved, explicit **Save & Deploy** workflow with tracked cloud outcomes.
-- Extend persistence beyond Cloud Storage and support deliberate resource removal/replacement.
-- Keep any future deployment action explicit and separate from local architecture editing.
-- Add explicit provisioning state, error handling, and recovery before combining cloud operations with database persistence.
-- Introduce **ResourceConnection** later; its GitHub issue exists, but implementation is deferred.
-- Continue with **GCP only**; retain modular boundaries for future providers rather than implementing placeholder AWS/Azure adapters.
+- Extend persistence/deployment beyond Cloud Storage and support deliberate
+  resource removal/replacement in the editor.
+- Add Resource connections, which are not implemented in the current domain.
+- Keep cloud operations explicit and provide a multi-user security model before
+  exposing this local API as a hosted service.
+- Continue with GCP while retaining boundaries for future providers.
 
-For more detail, consult [the backend architecture documentation](docs/backend/current-architecture.md) and the [whole-project ASCII diagrams](project_architecture.md).
+See [verified backend limitations](backend/README.md#current-limitations) and
+[frontend workflows](frontend/src/README.md) for the implemented boundaries.
