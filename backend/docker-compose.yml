@@ -33,25 +33,6 @@ services:
       db:
         condition: service_healthy
 
-  sdk:
-    profiles: [devcontainer]
-    image: mcr.microsoft.com/dotnet/sdk:8.0
-    user: root
-    working_dir: /workspaces/backend
-    command: [sleep, infinity]
-    volumes:
-      - .:/workspaces/backend
-    env_file: .env
-    environment:
-      ConnectionStrings__BlacksmithDb: ${ConnectionStrings__BlacksmithDb:?Set ConnectionStrings__BlacksmithDb in backend/.env}
-      ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://0.0.0.0:5100
-      # The local configuration stays cloud-disabled even with an old private .env.
-      BlacksmithDeployment__Enabled: "false"
-      GOOGLE_APPLICATION_CREDENTIALS: ""
-    depends_on:
-      db:
-        condition: service_healthy
 
 volumes:
   blacksmith_pgdata:

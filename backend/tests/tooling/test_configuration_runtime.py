@@ -1,9 +1,4 @@
-"""Opt-in Docker checks. Always use generated projects, synthetic secrets and new volumes.
-
-BLACKSMITH_TOOLING_DOCKER_TESTS=1 enables these tests. Optionally provide a COPY of
-the NuGet package cache via BLACKSMITH_TOOLING_NUGET_CACHE for offline validation.
-No existing application database, container, .env or ADC file is used.
-"""
+"""Opt-in real Dev Containers CLI + isolated Compose validation, without cloud calls."""
 import json
 import os
 from pathlib import Path
@@ -14,201 +9,207 @@ import unittest
 import uuid
 import xml.etree.ElementTree as ET
 
-from test_configuration import BACKEND, REPO, ComposeFixture, REQUIRED, clean_environment
+from test_configuration import APPLICATION, BACKEND, REPO, ComposeFixture, clean_environment
+
+
+def devcontainer_command():
+    explicit = os.environ.get('BLACKSMITH_DEVCONTAINER_CLI')
+    if explicit:
+        return ['node', explicit] if explicit.endswith('.js') else [explicit]
+    executable = shutil.which('devcontainer')
+    if executable:
+        return [executable]
+    candidates = sorted((Path.home() / '.vscode/extensions').glob(
+        'ms-vscode-remote.remote-containers-*/dist/spec-node/devContainersSpecCLI.js'))
+    return ['node', str(candidates[-1])] if candidates and shutil.which('node') else None
 
 
 @unittest.skipUnless(os.environ.get('BLACKSMITH_TOOLING_DOCKER_TESTS') == '1',
-                     'Opt-in isolated Docker validation is disabled')
+                     'Opt-in isolated Docker/Dev Containers validation is disabled')
 class RuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.cli = devcontainer_command()
+        if not cls.cli:
+            raise unittest.SkipTest('Dev Containers CLI unavailable; provide BLACKSMITH_DEVCONTAINER_CLI.')
         cls.fixture = ComposeFixture()
         cls.addClassCleanup(cls.fixture.cleanup)
         cls.project = 'blacksmith_issue85_' + uuid.uuid4().hex
-        cls.results = Path(os.environ.get('BLACKSMITH_TOOLING_RESULTS',
-                                          cls.fixture.root / 'results')).resolve()
+        cls.results = Path(os.environ.get('BLACKSMITH_TOOLING_RESULTS', cls.fixture.root / 'results')).resolve()
         cls.results.mkdir(parents=True, exist_ok=True)
-        # Random host ports avoid interfering with any existing developer services.
-        cls.fixture.values.update(POSTGRES_PORT='0', PGADMIN_PORT='0')
+        cls.fixture.values.update(POSTGRES_PORT='0', PGADMIN_PORT='0', NuGetAudit='false')
         cls.fixture.write_env()
+        cls.environment = clean_environment()
+        cls.environment['BLACKSMITH_DOCKER_NETWORK'] = cls.project + '_default'
         model = cls.fixture.model(project=cls.project)
         if model['volumes']['blacksmith_pgdata']['name'] != cls.project + '_blacksmith_pgdata':
-            raise AssertionError('Refusing to use a non-isolated Docker volume.')
-        cls.addClassCleanup(cls.stop_project)
-        cls.require(cls.fixture.run('up', '-d', '--wait', '--wait-timeout', '60',
-                                    'db', 'pgadmin', 'sdk', project=cls.project, timeout=100),
-                    'Isolated services did not become ready.')
-
-    @classmethod
-    def require(cls, result, message):
-        if result.returncode:
-            # Outputs only describe synthetic services, but keep resolved values private.
-            (cls.results / 'last-failure.log').write_text(result.stdout + result.stderr)
-            raise AssertionError(message + ' Inspect the private test results directory.')
-        return result
-
-    @classmethod
-    def stop_project(cls):
-        try:
-            identifier = cls.fixture.run('ps', '-q', 'sdk', project=cls.project).stdout.strip()
-            if identifier:
-                # The SDK deliberately stays root for frontend cache compatibility.
-                # Return only this generated bind tree to the host user before removal.
-                cls.require(cls.fixture.run('exec', '-T', 'sdk', 'chown', '-R',
-                                             f'{os.getuid()}:{os.getgid()}', '/workspaces/backend',
-                                             project=cls.project, timeout=30),
-                            'Cannot restore ownership of the temporary snapshot.')
-        finally:
-            result = cls.fixture.run('down', '--volumes', '--remove-orphans',
-                                     project=cls.project, timeout=60)
-            if result.returncode:
-                raise AssertionError('Could not clean up the generated test project: ' + cls.project)
-
-    def exec_sdk(self, *args, timeout=20):
-        return self.fixture.run('exec', '-T', 'sdk', *args, project=self.project, timeout=timeout)
-
-    def test_actual_environment_and_local_cloud_boundary(self):
-        # Inspect in memory only; never print the environment array.
-        result = self.require(self.exec_sdk('sh', '-c', 'env -0'), 'Cannot inspect test SDK environment.')
-        environment = dict(item.split('=', 1) for item in result.stdout.split('\0') if item)
-        self.assertTrue(environment['ConnectionStrings__BlacksmithDb'] == REQUIRED['ConnectionStrings__BlacksmithDb'])
-        self.assertEqual(environment['BlacksmithDeployment__Enabled'], 'false')
-        self.assertEqual(environment['GOOGLE_APPLICATION_CREDENTIALS'], '')
-        self.assertEqual(environment['ASPNETCORE_URLS'], 'http://0.0.0.0:5100')
-        self.require(self.exec_sdk('sh', '-c',
-                                  '! command -v gcloud >/dev/null && test ! -e /run/secrets/blacksmith/gcp-service-account.json && test "$(id -u)" = 0'),
-                     'Default SDK unexpectedly depends on cloud credentials or changed users.')
-
-    def test_actual_loopback_bindings_and_no_published_api(self):
-        for service in ('db', 'pgadmin', 'sdk'):
-            identifier = self.require(self.fixture.run('ps', '-q', service, project=self.project),
-                                      'Cannot locate isolated service.').stdout.strip()
-            result = subprocess.run(['docker', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', identifier],
-                                    capture_output=True, text=True, timeout=15)
-            bindings = json.loads(self.require(result, 'Cannot inspect synthetic port bindings.').stdout)
-            if service == 'sdk':
-                self.assertFalse(bindings)
-            else:
-                self.assertTrue(bindings)
-                self.assertTrue(all(binding['HostIp'] == '127.0.0.1'
-                                    for group in bindings.values() for binding in group))
-
-    def test_cloud_mount_and_missing_file_behavior(self):
-        adc = self.fixture.root / 'synthetic-not-an-adc.json'
-        adc.write_text('{}')  # Invalid fixture, never an actual credential.
-        self.fixture.values.update(BLACKSMITH_ADC_FILE=str(adc), BlacksmithDeployment__Enabled='false')
-        self.fixture.write_env()
-        cloud_name = self.project + '_cloud_probe'
-        try:
-            self.require(self.fixture.run('run', '-d', '--no-deps', '--name', cloud_name,
-                                          'sdk', 'sleep', 'infinity', cloud=True,
-                                          project=self.project, timeout=30), 'Cannot create synthetic cloud probe.')
-            result = subprocess.run(['docker', 'inspect', '--format', '{{json .Mounts}}', cloud_name],
-                                    capture_output=True, text=True, timeout=15)
-            mounts = json.loads(self.require(result, 'Cannot inspect synthetic cloud mount.').stdout)
-            mount = next(m for m in mounts if m['Destination'].startswith('/run/secrets/'))
-            self.assertFalse(mount['RW'])
-            result = subprocess.run(['docker', 'exec', cloud_name, 'sh', '-c',
-                                     'test "$BlacksmithDeployment__Enabled" = false && test "$GOOGLE_APPLICATION_CREDENTIALS" = /run/secrets/blacksmith/gcp-service-account.json'],
-                                    capture_output=True, text=True, timeout=15)
-            self.require(result, 'Cloud opt-in enabled deployment unexpectedly.')
-        finally:
-            subprocess.run(['docker', 'rm', '-f', cloud_name], capture_output=True, timeout=30)
-        missing = self.fixture.root / 'missing-adc.json'
-        self.fixture.values['BLACKSMITH_ADC_FILE'] = str(missing)
-        self.fixture.write_env()
-        result = self.fixture.run('run', '--rm', '--no-deps', 'sdk', 'true',
-                                   cloud=True, project=self.project, timeout=30)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(missing.exists())
-        self.fixture.values.pop('BLACKSMITH_ADC_FILE')
-        self.fixture.values['BlacksmithDeployment__Enabled'] = 'true'
-        self.fixture.write_env()
-
-    def test_unhealthy_database_fails_within_wait_bound(self):
-        project = self.project + '_unhealthy'
-        override = self.fixture.root / 'unhealthy.json'
-        override.write_text(json.dumps({'services': {'db': {'healthcheck': {
-            'test': ['CMD', 'false'], 'interval': '1s', 'timeout': '1s',
-            'retries': 2, 'start_period': '0s'}}}}))
-        command = self.fixture.command(project=project)
-        command += ['-f', str(override)]
-        started = time.monotonic()
-        try:
-            result = subprocess.run([*command, 'up', '-d', '--wait', '--wait-timeout', '5', 'sdk'],
-                                    cwd=self.fixture.root, env=clean_environment(),
-                                    capture_output=True, text=True, timeout=20)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertLess(time.monotonic() - started, 20)
-            self.assertIn('unhealthy', result.stderr.lower())
-            identifier = self.require(self.fixture.run('ps', '-a', '-q', 'db', project=project),
-                                      'Cannot locate unhealthy test database.').stdout.strip()
-            health = subprocess.run(['docker', 'inspect', '--format', '{{.State.Health.Status}}', identifier],
-                                    capture_output=True, text=True, timeout=15)
-            self.assertEqual(self.require(health, 'Cannot inspect synthetic DB health.').stdout.strip(), 'unhealthy')
-        finally:
-            cleanup = subprocess.run([*command, 'down', '--volumes', '--remove-orphans'],
-                                      cwd=self.fixture.root, env=clean_environment(),
-                                      capture_output=True, text=True, timeout=60)
-            self.require(cleanup, 'Cannot clean up generated unhealthy project.')
-
-    def test_restore_build_noncloud_suites_and_api_database_ping(self):
-        # Copy only tracked .NET inputs, never caches, private config or old binaries.
+            raise AssertionError('Refusing a non-isolated PostgreSQL volume.')
+        cls.addClassCleanup(cls.cleanup_services)
+        # Copy only tracked .NET inputs and the current setup/configuration. No
+        # private .env, existing binaries, ADC or repository metadata are copied.
         tracked = subprocess.run(['git', 'ls-files', '-z', 'backend/src', 'backend/tests'],
                                  cwd=REPO, capture_output=True, text=True, check=True)
         for name in tracked.stdout.split('\0'):
             if name and Path(name).suffix in {'.cs', '.csproj', '.json'}:
                 source = REPO / name
-                target = self.fixture.root / source.relative_to(BACKEND)
+                target = cls.fixture.root / source.relative_to(BACKEND)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
-        for name in ('BlacksmithBackend.sln', '.config/dotnet-tools.json', 'scripts/install_dependencies.sh'):
-            target = self.fixture.root / name
+        for name in ('BlacksmithBackend.sln', '.config/dotnet-tools.json', 'scripts/install_dependencies.sh',
+                     '.devcontainer/devcontainer.json'):
+            target = cls.fixture.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BACKEND / name, target)
+        cls.require(cls.fixture.run('up', '-d', '--wait', '--wait-timeout', '60', 'db', 'pgadmin',
+                                    project=cls.project, timeout=100), 'Isolated DB services did not become ready.')
+        # Start the actual single image-based devcontainer. Delay lifecycle hooks
+        # only to preload a copied offline package cache, then run the real hook.
+        result = cls.run_cli('up', '--skip-post-create')
+        cls.require(result, 'Actual Dev Containers CLI startup failed.')
+        cls.sdk = json.loads(result.stdout.splitlines()[-1])['containerId']
         cache = os.environ.get('BLACKSMITH_TOOLING_NUGET_CACHE')
         if cache:
-            # Copy a supplied package cache INTO the fresh SDK, never mount it writable.
-            identifier = self.require(self.fixture.run('ps', '-q', 'sdk', project=self.project),
-                                      'Cannot locate isolated SDK.').stdout.strip()
-            self.require(self.exec_sdk('mkdir', '-p', '/root/.nuget/packages'), 'Cannot create test cache.')
-            self.require(subprocess.run(['docker', 'cp', str(Path(cache).resolve()) + '/.',
-                                         identifier + ':/root/.nuget/packages'], capture_output=True,
-                                        text=True, timeout=120), 'Cannot copy offline test cache.')
-            (self.fixture.root / 'NuGet.Config').write_text('''<?xml version="1.0" encoding="utf-8"?>
+            cls.require(cls.exec_sdk('mkdir', '-p', '/root/.nuget/packages'), 'Cannot create isolated cache.')
+            cls.require(subprocess.run(['docker', 'cp', str(Path(cache).resolve()) + '/.',
+                                         cls.sdk + ':/root/.nuget/packages'], capture_output=True,
+                                        text=True, timeout=120), 'Cannot copy package cache.')
+            (cls.fixture.root / 'NuGet.Config').write_text('''<?xml version="1.0" encoding="utf-8"?>
 <configuration><packageSources><clear/><add key="offline" value="/root/.nuget/packages"/></packageSources></configuration>
 ''')
-        for label, arguments in [
-            ('restore', ['bash', 'scripts/install_dependencies.sh']),
+        result = cls.run_cli('run-user-commands', timeout=900)
+        (cls.results / 'post-create.log').write_text(result.stdout + result.stderr)
+        cls.require(result, 'Actual post-create dependency preparation failed.')
+
+    @classmethod
+    def run_cli(cls, command, *args, timeout=120):
+        return subprocess.run([*cls.cli, command, '--workspace-folder', str(cls.fixture.root),
+                               '--user-data-folder', str(cls.fixture.root / 'devcontainer-data'),
+                               '--default-user-env-probe', 'none', *args],
+                              cwd=cls.fixture.root, env=cls.environment,
+                              capture_output=True, text=True, timeout=timeout)
+
+    @classmethod
+    def require(cls, result, message):
+        if result.returncode:
+            (cls.results / 'last-failure.log').write_text(result.stdout + result.stderr)
+            raise AssertionError(message + ' Inspect private synthetic validation logs.')
+        return result
+
+    @classmethod
+    def exec_sdk(cls, *args, timeout=30):
+        return subprocess.run(['docker', 'exec', '-w', '/workspaces/backend', cls.sdk, *args],
+                              capture_output=True, text=True, timeout=timeout)
+
+    @classmethod
+    def cleanup_services(cls):
+        try:
+            # Match only the randomly generated workspace label, even if CLI up
+            # partially failed before returning its container ID.
+            lookup = subprocess.run(['docker', 'ps', '-a', '-q', '--filter',
+                                      'label=devcontainer.local_folder=' + str(cls.fixture.root)],
+                                     capture_output=True, text=True, timeout=20)
+            for identifier in lookup.stdout.split():
+                ownership = subprocess.run(['docker', 'exec', identifier, 'chown', '-R',
+                                            f'{os.getuid()}:{os.getgid()}', '/workspaces/backend'],
+                                           capture_output=True, text=True, timeout=30)
+                removal = subprocess.run(['docker', 'rm', '-f', identifier],
+                                         capture_output=True, text=True, timeout=30)
+                cls.require(removal, 'Cannot remove generated SDK container.')
+                cls.require(ownership, 'Cannot return temporary snapshot ownership.')
+        finally:
+            cls.require(cls.fixture.run('down', '--volumes', '--remove-orphans',
+                                        project=cls.project, timeout=60), 'Cannot clean generated DB project.')
+
+    def test_developer_environment_is_preserved_without_adc_mount(self):
+        result = self.require(self.exec_sdk('env', '-0'), 'Cannot inspect synthetic SDK environment.')
+        environment = dict(item.split('=', 1) for item in result.stdout.split('\0') if item)
+        for key, value in APPLICATION.items():
+            self.assertTrue(environment[key] == value, 'Developer configuration was overridden: ' + key)
+        self.assertEqual(environment['ASPNETCORE_URLS'], 'http://0.0.0.0:5100')
+        self.require(self.exec_sdk('sh', '-c',
+                                  'test "$(id -u)" = 0 && test ! -e /run/secrets/blacksmith/gcp-service-account.json && test -d /root/.nuget/packages'),
+                     'Root/cache/credential-free startup contract changed.')
+
+    def test_dependency_installation_is_repeat_safe(self):
+        files = ['/var/log/apt/history.log', '/etc/apt/sources.list.d/google-cloud-sdk.list',
+                 '/usr/share/keyrings/cloud.google.gpg']
+        before = self.require(self.exec_sdk('stat', '-c', '%Y:%s', *files), 'Cannot inspect APT setup metadata.').stdout
+        result = self.exec_sdk('bash', 'scripts/install_dependencies.sh', timeout=240)
+        (self.results / 'repeat-install.log').write_text(result.stdout + result.stderr)
+        self.require(result, 'Repeated setup failed.')
+        after = self.require(self.exec_sdk('stat', '-c', '%Y:%s', *files), 'Cannot inspect repeated APT metadata.').stdout
+        self.assertTrue(before == after, 'Repeated setup changed APT or its source/key.')
+        count = self.require(self.exec_sdk('grep', '-c', '^deb .*packages.cloud.google.com/apt', files[1]),
+                             'Cannot inspect managed repository count.').stdout.strip()
+        self.assertEqual(count, '1')
+        self.require(self.exec_sdk('gcloud', '--version'), 'Installed CLI is not functional.')
+
+    def test_database_ports_are_loopback_and_sdk_has_no_host_publishing(self):
+        for service in ('db', 'pgadmin'):
+            identifier = self.require(self.fixture.run('ps', '-q', service, project=self.project),
+                                      'Cannot locate isolated database service.').stdout.strip()
+            result = subprocess.run(['docker', 'inspect', '--format', '{{json .NetworkSettings.Ports}}', identifier],
+                                    capture_output=True, text=True, timeout=15)
+            bindings = json.loads(self.require(result, 'Cannot inspect isolated bindings.').stdout)
+            self.assertTrue(all(b['HostIp'] == '127.0.0.1' for group in bindings.values() if group for b in group))
+        result = subprocess.run(['docker', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', self.sdk],
+                                capture_output=True, text=True, timeout=15)
+        self.assertFalse(json.loads(self.require(result, 'Cannot inspect SDK host publishing.').stdout))
+
+    def test_release_build_noncloud_suites_and_actual_api_connectivity(self):
+        for label, args in [
             ('build', ['dotnet', 'build', 'BlacksmithBackend.sln', '--configuration', 'Release', '--no-restore', '--nologo']),
             ('tests', ['dotnet', 'test', 'BlacksmithBackend.sln', '--configuration', 'Release', '--no-build',
                        '--no-restore', '--logger', 'trx', '--results-directory', '/workspaces/backend/test-results']),
         ]:
-            result = self.exec_sdk('env', 'BLACKSMITH_TEST_POSTGRES=', 'NuGetAudit=false', *arguments, timeout=240)
+            result = self.exec_sdk('env', 'BLACKSMITH_TEST_POSTGRES=', *args, timeout=240)
             (self.results / (label + '.log')).write_text(result.stdout + result.stderr)
             self.require(result, 'Isolated .NET ' + label + ' failed.')
         counts = {}
         ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
         for trx in (self.fixture.root / 'test-results').glob('*.trx'):
             root = ET.parse(trx).getroot()
-            counters = root.find('t:ResultSummary/t:Counters', ns).attrib
-            counts[trx.name] = {k: int(v) for k, v in counters.items()}
+            counts[trx.name] = {k: int(v) for k, v in root.find('t:ResultSummary/t:Counters', ns).attrib.items()}
         self.assertEqual(len(counts), 3)
         self.assertTrue(all(v['failed'] == 0 for v in counts.values()))
         (self.results / 'test-counts.json').write_text(json.dumps(counts, indent=2))
-        # No migrations: /db/ping only queries the time in the new empty DB.
-        self.require(self.fixture.run('exec', '-T', '-d', 'sdk', 'sh', '-c',
-                                      'exec dotnet src/CloudServices.Api/bin/Release/net8.0/CloudServices.Api.dll > /tmp/issue85-api.log 2>&1',
-                                      project=self.project), 'Cannot launch isolated API.')
-        for attempt in range(30):
+        result = subprocess.run(['docker', 'exec', '-d', '-w', '/workspaces/backend', self.sdk,
+                                 'sh', '-c', 'ASPNETCORE_ENVIRONMENT=Development exec dotnet src/CloudServices.Api/bin/Release/net8.0/CloudServices.Api.dll > /tmp/issue85-api.log 2>&1'],
+                                capture_output=True, text=True, timeout=20)
+        self.require(result, 'Cannot launch isolated API.')
+        for _ in range(30):
             ping = self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/cloud_services/ping')
             if ping.returncode == 0:
                 break
             time.sleep(0.5)
-        self.require(ping, 'Isolated API did not listen on 5100.')
-        response = self.require(self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/db/ping'),
-                                'Application connection did not reach the isolated DB.')
-        self.assertEqual(json.loads(response.stdout)['status'], 'ok')
+        self.require(ping, 'API did not start on port 5100.')
+        result = self.require(self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/db/ping'),
+                              'Application connection did not reach disposable PostgreSQL.')
+        self.assertEqual(json.loads(result.stdout)['status'], 'ok')
+
+    def test_unhealthy_database_startup_fails_within_bound(self):
+        project = self.project + '_unhealthy'
+        # Generated failure injection is test-only, not another development Compose file.
+        override = self.fixture.root / 'unhealthy.json'
+        override.write_text(json.dumps({'services': {'db': {'healthcheck': {
+            'test': ['CMD', 'false'], 'interval': '1s', 'timeout': '1s', 'retries': 2, 'start_period': '0s'}}}}))
+        command = self.fixture.command(project=project) + ['-f', str(override)]
+        started = time.monotonic()
+        try:
+            result = subprocess.run([*command, 'up', '-d', '--wait', '--wait-timeout', '5', 'db', 'pgadmin'],
+                                    cwd=self.fixture.root, env=clean_environment(),
+                                    capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - started, 20)
+            identifier = self.require(self.fixture.run('ps', '-a', '-q', 'db', project=project),
+                                      'Cannot locate unhealthy DB.').stdout.strip()
+            health = subprocess.run(['docker', 'inspect', '--format', '{{.State.Health.Status}}', identifier],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(self.require(health, 'Cannot inspect test DB health.').stdout.strip(), 'unhealthy')
+        finally:
+            cleanup = subprocess.run([*command, 'down', '--volumes', '--remove-orphans'],
+                                      cwd=self.fixture.root, env=clean_environment(), capture_output=True, text=True, timeout=60)
+            self.require(cleanup, 'Cannot clean generated unhealthy project.')
 
 
 if __name__ == '__main__':

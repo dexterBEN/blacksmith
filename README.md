@@ -210,7 +210,7 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
 
 ![Blacksmith development environments](images/blacksmith-dev-environments.png)
 
-*Development workflow overview: the existing frontend installer prepares Dart and the extension for Godot on the host. Running the graphical editor inside a container is not established by the current setup. The backend image supplies .NET; Google Cloud access is optional.*
+*Development workflow overview: the existing frontend installer prepares Dart and the extension for Godot on the host. Running the graphical editor inside a container is not established by the current setup. The backend image supplies .NET; setup installs Google Cloud CLI without authenticating.*
 
 ### Frontend Devcontainer
 
@@ -223,10 +223,10 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
 
 ### Backend Devcontainer
 
-The .NET 8 SDK devcontainer shares the PostgreSQL/pgAdmin Compose network and
-forwards API port 5100 locally. Setup restores .NET tools and dependencies without
-gcloud or ADC. Cloud credentials require the explicit cloud configuration;
-database credentials and schema preparation remain operator-controlled steps.
+The standalone .NET 8 SDK devcontainer joins the PostgreSQL/pgAdmin Compose network
+and forwards API port 5100 locally. Setup installs/verifies gcloud and restores
+.NET dependencies without authenticating. Credentials are optional for startup;
+deployment settings and database/schema preparation remain developer-controlled.
 
 Follow [backend setup and migration instructions](backend/README.md#local-development-and-database-migrations)
 for exact paths, environment keys, Compose services, startup and health checks.

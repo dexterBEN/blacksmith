@@ -1,17 +1,7 @@
 {
-    "name": "Blacksmith backend (local)",
-    "dockerComposeFile": [
-        "../docker-compose.yml"
-    ],
-    "service": "sdk",
-    "runServices": [
-        "db",
-        "pgadmin",
-        "sdk"
-    ],
+    "name": "devcontainer: blacksmith_back",
     "workspaceFolder": "/workspaces/backend",
-    "overrideCommand": false,
-    "shutdownAction": "none",
+    "shutdownAction": "stopContainer",
     "forwardPorts": [
         5100
     ],
@@ -38,5 +28,16 @@
     },
     "postCreateCommand": "bash scripts/install_dependencies.sh",
     "remoteUser": "root",
-    "updateRemoteUserUID": false
+    "updateRemoteUserUID": false,
+    "image": "mcr.microsoft.com/dotnet/sdk:8.0",
+    "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/workspaces/backend",
+    "containerEnv": {
+        "ASPNETCORE_URLS": "http://0.0.0.0:5100"
+    },
+    "runArgs": [
+        "--network=${localEnv:BLACKSMITH_DOCKER_NETWORK:backend_default}",
+        "--env-file",
+        "${localWorkspaceFolder}/.env"
+    ],
+    "features": {}
 }
