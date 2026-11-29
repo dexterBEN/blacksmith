@@ -1,0 +1,43 @@
+{
+    "name": "Blacksmith backend (cloud opt-in)",
+    "dockerComposeFile": [
+        "../../docker-compose.yml",
+        "../docker-compose.cloud.yml"
+    ],
+    "service": "sdk",
+    "runServices": [
+        "db",
+        "pgadmin",
+        "sdk"
+    ],
+    "workspaceFolder": "/workspaces/backend",
+    "overrideCommand": false,
+    "shutdownAction": "none",
+    "forwardPorts": [
+        5100
+    ],
+    "portsAttributes": {
+        "5100": {
+            "label": "Blacksmith API",
+            "onAutoForward": "notify",
+            "requireLocalPort": true
+        }
+    },
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "terminal.integrated.defaultProfile.linux": "bash",
+                "remote.localPortHost": "localhost"
+            },
+            "extensions": [
+                "ms-dotnettools.csharp",
+                "ms-dotnettools.csdevkit",
+                "ms-azuretools.vscode-docker",
+                "ms-dotnettools.vscode-dotnet-runtime"
+            ]
+        }
+    },
+    "postCreateCommand": "bash scripts/install_dependencies.sh",
+    "remoteUser": "root",
+    "updateRemoteUserUID": false
+}

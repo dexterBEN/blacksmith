@@ -1,29 +1,32 @@
 {
-    "name": "devcontainer: blacksmith_back",
-    "image": "mcr.microsoft.com/dotnet/sdk:8.0",
-    "workspaceFolder": "/workspaces/backend",
-    "mounts": [
-        "type=bind,source=${localWorkspaceFolder},target=/workspaces/backend",
-        "type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly"
+    "name": "Blacksmith backend (local)",
+    "dockerComposeFile": [
+        "../docker-compose.yml"
     ],
+    "service": "sdk",
+    "runServices": [
+        "db",
+        "pgadmin",
+        "sdk"
+    ],
+    "workspaceFolder": "/workspaces/backend",
+    "overrideCommand": false,
+    "shutdownAction": "none",
     "forwardPorts": [
         5100
     ],
-    "containerEnv": {
-        "ASPNETCORE_URLS": "http://0.0.0.0:5100",
-        "GOOGLE_APPLICATION_CREDENTIALS": "/run/secrets/blacksmith/gcp-service-account.json",
-        "ConnectionStrings__BlacksmithDb": "Host=blacksmith_db_postgres;Port=5432;Database=blacksmith_db;Username=admin;Password=azerty1234"
+    "portsAttributes": {
+        "5100": {
+            "label": "Blacksmith API",
+            "onAutoForward": "notify",
+            "requireLocalPort": true
+        }
     },
-    "runArgs": [
-        "--network=backend_default",
-        "--env-file",
-        "${localWorkspaceFolder}/.env"
-    ],
-    "features": {},
     "customizations": {
         "vscode": {
             "settings": {
-                "terminal.integrated.defaultProfile.linux": "bash"
+                "terminal.integrated.defaultProfile.linux": "bash",
+                "remote.localPortHost": "localhost"
             },
             "extensions": [
                 "ms-dotnettools.csharp",
@@ -33,6 +36,7 @@
             ]
         }
     },
-    "postCreateCommand": "bash scripts/install_dependencies.sh &> install_dependencies.log",
-    "remoteUser": "root"
+    "postCreateCommand": "bash scripts/install_dependencies.sh",
+    "remoteUser": "root",
+    "updateRemoteUserUID": false
 }

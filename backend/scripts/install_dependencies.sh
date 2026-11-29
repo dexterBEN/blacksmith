@@ -1,15 +1,27 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+# Prepare .NET only. Google Cloud CLI is optional and installed separately.
+set +x
+set -Eeuo pipefail
 
-echo "Restoring .NET dependencies..."
-# dotnet restore
+case "${1:-}" in
+  --help|-h)
+    echo 'Usage: bash scripts/install_dependencies.sh'
+    echo 'Restore the pinned local .NET tools and solution dependencies (no cloud CLI).'
+    exit 0
+    ;;
+esac
+if [[ $# -ne 0 ]]; then
+  echo 'ERROR: no arguments expected; use --help.' >&2
+  exit 2
+fi
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo 'ERROR: .NET SDK 8 is required; use the backend devcontainer or install the SDK.' >&2
+  exit 1
+fi
 
-echo "Installing gcloud CLI..."
-apt-get update
-apt-get install -y apt-transport-https ca-certificates curl gnupg
-curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
-echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" | tee -a /etc/apt/sources.list.d/google-cloud-sdk.list
-apt-get update
-apt-get install google-cloud-cli
-
-echo "Installation completed."
+backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd -- "$backend_dir"
+echo 'Restoring local .NET tools...'
+dotnet tool restore
+echo 'Restoring backend solution dependencies...'
+dotnet restore BlacksmithBackend.sln

@@ -1,6 +1,7 @@
-@CloudServices.Api_HostAddress = http://localhost:5256
+@CloudServices.Api_HostAddress = http://localhost:5100
 
-GET {{CloudServices.Api_HostAddress}}/weatherforecast/
+# Read-only controller reachability check; no database or cloud call.
+GET {{CloudServices.Api_HostAddress}}/cloud_services/ping
 Accept: application/json
 
 ###
