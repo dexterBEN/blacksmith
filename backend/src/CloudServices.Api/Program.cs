@@ -5,7 +5,10 @@ using Blacksmith.Application.Services;
 using Blacksmith.Infrastructure;
 using CloudServices.Api;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Blacksmith.IntegrationTests")]
+
 var builder = WebApplication.CreateBuilder(args);
+Program.MapBlacksmithEnvironment(builder.Configuration, args);
 
 // Add services to the container.
 builder.Services.AddControllers();
@@ -70,4 +73,38 @@ app.MapGet("/db/ping", async (IDatabaseHealthCheck database, CancellationToken c
 app.Run();
 
 // Expose the entry point to the in-process HTTP contract tests.
-public partial class Program { }
+public partial class Program
+{
+    // Composition-only aliases; the existing options sections and policy stay unchanged.
+    internal static void MapBlacksmithEnvironment(ConfigurationManager configuration, string[] args)
+    {
+        var mapped = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (variable, key) in new[] {
+            ("BLACKSMITH_DB_CONNECTION_STRING", "ConnectionStrings:BlacksmithDb"),
+            ("BLACKSMITH_DEPLOYMENT_ENABLED", "BlacksmithDeployment:Enabled")
+        })
+            if (configuration[variable] is { } value) mapped[key] = value;
+
+        const string prefix = "BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_";
+        var projects = configuration.AsEnumerable()
+            .Where(pair => pair.Value is not null && pair.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (projects.Length > 0)
+        {
+            // A supplied canonical allowlist replaces lower-priority entries, so an
+            // older appsettings project cannot remain silently approved.
+            foreach (var previous in configuration.GetSection("BlacksmithDeployment:ApprovedProjects").AsEnumerable())
+                mapped[previous.Key] = null;
+            foreach (var project in projects)
+            {
+                var suffix = project.Key[prefix.Length..];
+                if (!int.TryParse(suffix, out var index) || index < 0 ||
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture) != suffix)
+                    throw new InvalidOperationException("BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS indices must be non-negative canonical integers.");
+                mapped[$"BlacksmithDeployment:ApprovedProjects:{index}"] = project.Value;
+            }
+        }
+        configuration.AddInMemoryCollection(mapped);
+        // Keep the standard command-line override above environment-derived aliases.
+        if (args.Length > 0) configuration.AddCommandLine(args);
+    }
+}

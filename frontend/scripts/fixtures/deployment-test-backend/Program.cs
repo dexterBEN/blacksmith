@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using System.Text.RegularExpressions;
 
-var configured=Environment.GetEnvironmentVariable("ConnectionStrings__BlacksmithDb")??throw new InvalidOperationException("Existing container DB configuration required.");
+var configured=Environment.GetEnvironmentVariable("BLACKSMITH_DB_CONNECTION_STRING")??throw new InvalidOperationException("Existing container DB configuration required.");
 var admin=new NpgsqlConnectionStringBuilder(configured){Database="postgres",Pooling=false};
 var directory=Path.GetFullPath(args[0]);var port=int.Parse(args[1]);
 if(port is <1024 or >65535)throw new ArgumentException("Nonprivileged port required.");

@@ -23,7 +23,7 @@ public sealed class StorageDeploymentTests : PostgreSqlTestDatabase
     private static HttpClient Client(DeploymentApiFactory factory)=>factory.CreateClient(new WebApplicationFactoryClientOptions {BaseAddress=new("https://localhost")});
     private static Task<HttpResponseMessage> Write(HttpClient client,Guid id,Guid op,object? body=null) {
         var request=new HttpRequestMessage(HttpMethod.Put,Route(id,op)){Content=JsonContent.Create(body??Body())};
-        request.Headers.TryAddWithoutValidation("If-None-Match","*");request.Headers.Add("X-Blacksmith-Deployment-Token",DeploymentApiFactory.TestToken);
+        request.Headers.TryAddWithoutValidation("If-None-Match","*");
         request.Headers.Add("X-Blacksmith-Deploy-Consent","true");return client.SendAsync(request);
     }
     [PostgreSqlFact] public async Task Migration_atomic_save_before_external_call_and_unknown_survive_fresh_api() {
@@ -82,7 +82,7 @@ public sealed class StorageDeploymentTests : PostgreSqlTestDatabase
         }
         var result=await client.GetFromJsonAsync<JsonElement>(Route(id,op));Assert.Equal("unknown",result.GetProperty("status").GetString());
         await Write(client,id,op,Body("blacksmith-postgres"));Assert.Equal(1,factory.Cloud.Creates);
-        var request=new HttpRequestMessage(HttpMethod.Post,Route(id,op)+"/reconcile");request.Headers.Add("X-Blacksmith-Deployment-Token",DeploymentApiFactory.TestToken);
+        var request=new HttpRequestMessage(HttpMethod.Post,Route(id,op)+"/reconcile");
         var checkedResponse=await client.SendAsync(request);Assert.Equal(HttpStatusCode.OK,checkedResponse.StatusCode);
         Assert.Equal("succeeded",(await checkedResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
         Assert.Equal(1,factory.Cloud.Creates);Assert.Equal(1,factory.Cloud.Inspections);

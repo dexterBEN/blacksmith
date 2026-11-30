@@ -16,15 +16,23 @@ namespace Blacksmith.TestSupport;
 public sealed class DeploymentApiFactory(Action<DbContextOptionsBuilder<BlacksmithDbContext>> database,
     string environment = "Development", bool enabled = true, RecordingBucketProvider? cloud = null) : WebApplicationFactory<DeploymentPolicy>
 {
-    public const string TestToken = "fixture-only-never-authorizes-real-cloud-0000";
     public RecordingBucketProvider Cloud { get; } = cloud ?? new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
-        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?> {
-            ["BlacksmithDeployment:Enabled"] = enabled.ToString(),
-            ["BlacksmithDeployment:ApprovedProjects:0"] = "example-project-123"
-        }));
+        builder.ConfigureAppConfiguration((_, config) => {
+            // WebApplicationFactory applies this overlay after startup projection.
+            // Override both views from the same fixture values, and clear inherited
+            // projects so the fake provider never approves SDK process targets.
+            var settings = config.Build().AsEnumerable()
+                .Where(pair => pair.Key.StartsWith("BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_", StringComparison.OrdinalIgnoreCase) ||
+                               pair.Key.StartsWith("BlacksmithDeployment:ApprovedProjects:", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(pair => pair.Key, _ => (string?)null, StringComparer.OrdinalIgnoreCase);
+            settings["BLACKSMITH_DEPLOYMENT_ENABLED"] = settings["BlacksmithDeployment:Enabled"] = enabled.ToString();
+            settings["BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0"] =
+                settings["BlacksmithDeployment:ApprovedProjects:0"] = "example-project-123";
+            config.AddInMemoryCollection(settings);
+        });
         builder.ConfigureTestServices(services => {
             services.RemoveAll<BlacksmithDbContext>();
             services.AddScoped(_ => { var options = new DbContextOptionsBuilder<BlacksmithDbContext>(); database(options); return new BlacksmithDbContext(options.Options); });
