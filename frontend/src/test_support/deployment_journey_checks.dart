@@ -25,7 +25,6 @@ final _base = Uri.parse(Platform.environment['BLACKSMITH_BACKEND_URL']!);
 final _output = Platform.environment['BLACKSMITH_PERSISTENCE_OUTPUT']!;
 final _phase = Platform.environment['BLACKSMITH_PERSISTENCE_PHASE']!;
 const _position = GridPos(2, 3), _secondPosition = GridPos(4, 1);
-const _fixtureToken = 'fixture-only-never-authorizes-real-cloud-0000';
 final _client = _DeploymentClient();
 
 class _DeploymentClient extends http.BaseClient {
@@ -72,9 +71,7 @@ void beforeStartup() {
   di.sl.registerSingleton<DesignRepository>(
       DesignRepository(baseUrl: _base.toString(), client: _client));
   di.sl.registerSingleton<ResourceRepository>(ResourceRepository(
-      baseUrl: _base.toString(),
-      client: _client,
-      deploymentToken: _fixtureToken));
+      baseUrl: _base.toString(), client: _client));
 }
 
 void afterStartup() {

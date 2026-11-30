@@ -31,13 +31,13 @@
     "updateRemoteUserUID": false,
     "image": "mcr.microsoft.com/dotnet/sdk:8.0",
     "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/workspaces/backend",
-    "containerEnv": {
-        "ASPNETCORE_URLS": "http://0.0.0.0:5100"
-    },
     "runArgs": [
         "--network=${localEnv:BLACKSMITH_DOCKER_NETWORK:backend_default}",
         "--env-file",
         "${localWorkspaceFolder}/.env"
     ],
-    "features": {}
+    "features": {},
+    "mounts": [
+        "type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly"
+    ]
 }

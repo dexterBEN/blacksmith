@@ -480,10 +480,10 @@ Cloud mutations/reconciliation require all of:
 - Consent for mutation: exact `X-Blacksmith-Deploy-Consent: true` or, independently,
   `X-Blacksmith-Delete-Consent: true`, plus the applicable Resource precondition.
 
-Environment overrides use `BlacksmithDeployment__Enabled` and indexed
-`BlacksmithDeployment__ApprovedProjects__0` etc. Neither the frontend nor backend
-needs `X-Blacksmith-Deployment-Token`; old fixture/helper names referring to a token
-are compatibility leftovers, not authorization. Disabled/out-of-Development requests
+Environment overrides use `BLACKSMITH_DEPLOYMENT_ENABLED` and indexed
+`BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0` etc. Neither the frontend nor backend
+needs `X-Blacksmith-Deployment-Token`. The obsolete local token setting and
+fixture headers have been removed; no replacement token variable is needed. Disabled/out-of-Development requests
 return `403 deployment_disabled`; an unapproved target returns `403 project_not_approved`;
 missing mutation consent returns `400 consent_required`. Validation/policy rejects
 initial commands before saving or invoking the provider. Metadata status GET does
@@ -665,13 +665,13 @@ this change does not upgrade project dependencies or pin an SDK patch.
 
 ### Private environment configuration
 
-**`backend/.env` remains the only local environment file**, ignored by Git.
-Do not replace it, add another environment file, print it or source it as shell
-code. Keep its existing entries and values. The issue #85 inventory contained
-only these names: `BlacksmithDeployment__Enabled`,
-`BlacksmithDeployment__ApprovedProjects__0`, `BlacksmithDeployment__Token`.
-The token is a legacy, unused setting, not a current authorization requirement.
-No private values were changed; an operator must privately add the settings below.
+**`backend/.env` remains the only local environment file**, ignored by Git and
+protected with mode 0600. Do not print it, commit it or source it as shell code.
+The final issue #85 revision completed this existing file from verified historical
+Compose/devcontainer configuration and the stopped SDK's configuration. Existing
+database/pgAdmin credentials and deployment settings were preserved. This was a
+configuration cross-check, not a login to the existing database. The connection
+uses Docker service `db:5432`; no missing values currently require user input.
 
 | Setting | Owner and purpose |
 | --- | --- |
@@ -680,25 +680,51 @@ No private values were changed; an operator must privately add the settings belo
 | `POSTGRES_DB` | Required Compose input: existing application database |
 | `PGADMIN_DEFAULT_EMAIL` | Required Compose input: private pgAdmin login |
 | `PGADMIN_DEFAULT_PASSWORD` | Required Compose input: private pgAdmin password |
-| `ConnectionStrings__BlacksmithDb` | Application process: full Npgsql connection, using `Host=db;Port=5432` in the devcontainer and matching the existing database/role/password |
-| `BlacksmithDeployment__Enabled` | Developer-controlled deployment enablement; application default is disabled when absent |
-| `BlacksmithDeployment__ApprovedProjects__0` etc. | Developer-controlled exact approved project IDs; request consent remains required |
-| `BlacksmithDeployment__Token` | Existing entry preserved; no token requirement is added |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Optional developer-controlled **container path** to valid ADC; no forced value, emptying or mount |
+| `ASPNETCORE_URLS` | SDK/API HTTP binding: `http://0.0.0.0:5100` |
+| `BLACKSMITH_DB_CONNECTION_STRING` | Full Npgsql connection using `Host=db;Port=5432` in the devcontainer, matching the existing database/role/password |
+| `BLACKSMITH_DEPLOYMENT_ENABLED` | Existing developer-controlled enablement; absent means disabled by default |
+| `BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0`, `_1`, etc. | Exact approved project IDs; Development mode and request consent remain required |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Container path `/run/secrets/blacksmith/gcp-service-account.json`, supplied by the external read-only bind below |
 | `POSTGRES_PORT`, `PGADMIN_PORT` | Optional host ports, default 5432 and 8081; container ports stay 5432 and 80 |
-| `POSTGRES_BIND_ADDRESS`, `PGADMIN_BIND_ADDRESS` | Optional host interfaces, default `127.0.0.1`; wider publishing is deliberate |
-| `COMPOSE_PROJECT_NAME` | Optional host/Compose project selector; leave unset for the existing development volume |
-| `BLACKSMITH_DOCKER_NETWORK` | Optional **host environment** setting read by Dev Containers; default `backend_default`, not loaded from the container's `.env` |
+| `POSTGRES_BIND_ADDRESS`, `PGADMIN_BIND_ADDRESS` | Optional host interfaces, default `127.0.0.1` |
+| `COMPOSE_PROJECT_NAME` | Optional Compose override; use explicit `-p backend` for the preserved development data |
+| `BLACKSMITH_DOCKER_NETWORK` | Optional **host environment** input to Dev Containers; default `backend_default`, not loaded from the container's `.env` |
 
-The complete connection string remains explicit rather than being concatenated
-in Bash or inserted into application startup. Npgsql credentials can contain
-semicolons, quotes and whitespace, and the correct host/port changes across
-network boundaries. Safe derivation would need a connection-string serializer
-and a new environment-loading step. Keeping the existing application configuration
-contract avoids that extra mechanism and any C# architecture change. Keep the
-bootstrap variables and connection string consistent in the same private file.
-For Npgsql, double-quote values containing delimiters and double embedded quotes;
-the regression test uses a password with semicolons, quotes and spaces.
+Blacksmith-specific application variables use UPPER_SNAKE_CASE. Standard tool
+variables retain their standard names. The obsolete deployment-token setting has
+been removed rather than renamed: neither API policy nor frontend requests use
+it. Google SDK access tokens are unrelated and unchanged.
+
+[`Program.cs`](src/CloudServices.Api/Program.cs) maps the canonical application
+keys immediately after `WebApplication.CreateBuilder(args)`:
+
+| Environment key | Existing .NET configuration key |
+| --- | --- |
+| `BLACKSMITH_DB_CONNECTION_STRING` | `ConnectionStrings:BlacksmithDb` |
+| `BLACKSMITH_DEPLOYMENT_ENABLED` | `BlacksmithDeployment:Enabled` |
+| `BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_N` | `BlacksmithDeployment:ApprovedProjects:N` |
+
+The sections, options and deployment policy remain unchanged. Precedence is:
+standard configuration sections (including appsettings) **< canonical keys mapped
+at startup < explicit command-line section overrides**. Canonical command-line
+keys are also projected; the command-line provider is reapplied last. Do not pass
+secrets on the command line. Remove stale exported hierarchical environment names;
+they are no longer the documented environment contract, although the standard
+.NET provider can still read hierarchical section keys.
+
+If any canonical project entry is supplied, that canonical list replaces the
+lower-priority section list instead of retaining previously approved projects.
+Indices must be nonnegative canonical integers (`0`, `1`, ...); gaps are supported.
+Invalid indices fail startup with a value-free error. An absent canonical list
+preserves section defaults; an empty project value authorizes no project.
+Tests cover precedence, multiple entries, malformed indices and the existing
+Development/enablement/consent/exact-project safeguards.
+
+The complete connection string remains explicit, using Npgsql's existing parser.
+Keep bootstrap variables and connection string consistent in the same private
+file. For Npgsql, double-quote values containing delimiters and double embedded
+quotes; the regression fixture uses semicolons, quotes and whitespace. No
+connection-string assembler or alternative configuration framework was added.
 
 The two consumers of `.env` have different syntax rules:
 
@@ -708,7 +734,7 @@ The two consumers of `.env` have different syntax rules:
 - Compose normally reads `.env` for interpolation and passes only the five explicit
   DB/pgAdmin `environment` settings to those containers. This does **not** export
   application settings into the SDK or host shell. Docker's `--env-file` provides
-  SDK propagation; ASP.NET Core maps `__` to nested configuration keys.
+  SDK propagation; the composition root maps the canonical Blacksmith names above.
 - Compose also interprets quotes, `$` and some comment syntax. For a private value
   that does not round-trip literally through both readers, do not change the
   credential to fit the tooling. On the **host**, disable Compose's dotenv reader
@@ -749,37 +775,34 @@ with `docker compose ps -q SERVICE`. The standalone SDK is identified by VS Code
 container name/ID, not by Compose. No data, credentials, migration history or
 existing services are changed automatically.
 
-Before an authorized recreation of existing containers:
+The previous PostgreSQL/pgAdmin containers were already removed manually; their
+volume and network remain. This implementation did not start, remove or rebuild
+any existing user Docker resource, apply migrations, or connect to that database.
+Changing initialization variables does not rotate credentials in an initialized
+PostgreSQL volume or automatically change a persisted pgAdmin login. The
+recovered values match existing configuration; validate the real connection only
+after manual reconstruction.
 
-1. Add the missing private settings with the **existing** role/password/database,
-   verifying the actual volume/network metadata. Stop if their identities differ;
-   do not start an empty replacement database under another project name.
-2. Environment variables initialize only an empty PostgreSQL data directory.
-   They do not rotate a password or rename an existing database/role. Likewise,
-   pgAdmin initialization variables do not automatically change an existing login.
-3. Coordinate API/UI downtime and container replacement for changed port bindings
-   or names. Preserve the named volume. Switching the SDK back to its original
-   standalone configuration also requires a deliberate editor rebuild; no running
-   development container is stopped or recreated by this implementation.
-4. Leave `COMPOSE_PROJECT_NAME` unset and avoid `-p` for the existing installation.
-   A distinct project intentionally gets a distinct volume/network. If using one,
-   export `BLACKSMITH_DOCKER_NETWORK` on the host before opening VS Code so its SDK
-   joins that project's actual network. This is not a DB migration mechanism.
+### Recreate PostgreSQL/pgAdmin, then rebuild the devcontainer
 
-Previously committed development credentials remain in Git history. Any rotation
-must be a separate operator-controlled action coordinated with database role and
-private application settings; this issue does not rotate them or rewrite history.
-
-### Start PostgreSQL, then the devcontainer
-
-After the transition review and private configuration, from the host:
+These commands are **manual operator steps**, not commands executed against the
+existing development environment during this issue. From the repository root:
 
 ```bash
 cd backend
-docker compose config --quiet
-docker compose up -d --wait --wait-timeout 60 db pgadmin
-docker compose ps
+docker volume inspect backend_blacksmith_pgdata --format '{{.Name}}'
+docker network inspect backend_default --format '{{.Name}}'
+test -r "$HOME/.config/blacksmith/gcp-service-account.json"
+docker compose -p backend config --quiet
+docker compose -p backend up -d --wait --wait-timeout 60 db pgadmin
+docker compose -p backend ps
 ```
+
+Stop if either preserved identity is missing or differs; do not initialize a
+replacement volume. The explicit project selector keeps the existing identity
+even if a host `COMPOSE_PROJECT_NAME` override exists. Preserve the named volume;
+do not reset it, prune Docker or use a volume-removing shutdown. No migration or
+database reset is needed merely to recreate these containers.
 
 The DB healthcheck uses `pg_isready` (2-second interval, 3-second timeout, 20 retries,
 5-second start period). pgAdmin requires `service_healthy`. The CLI wait is bounded
@@ -788,10 +811,22 @@ Readiness does not prove password validity or current migrations. Inspect status
 logs privately on failure. Start Compose first so its network exists before the
 standalone SDK joins it; opening VS Code does not orchestrate Compose services.
 
-Open **backend/** in VS Code and choose **Dev Containers: Reopen in Container**.
-The single image-based configuration mounts that folder at `/workspaces/backend`,
+Open **backend/** in VS Code and choose **Dev Containers: Rebuild and Reopen in
+Container** (or **Rebuild Container** if already attached). This deliberate rebuild
+recreates the SDK with the updated environment and mount. Initial attachment can
+use **Reopen in Container**. If the standalone `devcontainer` CLI is already
+installed, its manual equivalent from `backend/` is:
+
+```bash
+devcontainer up --workspace-folder "$PWD" --config .devcontainer/devcontainer.json --remove-existing-container
+```
+
+That command deliberately replaces the SDK for this workspace. VS Code's command
+works without installing a standalone CLI. The single image-based configuration mounts that folder at `/workspaces/backend`,
 joins `backend_default` (or the explicit host network override), loads `.env` using
-Docker `--env-file`, and forwards 5100. It starts without an external ADC file.
+Docker `--env-file`, mounts the existing external ADC file read-only, and forwards
+5100. The host file is a startup prerequisite; its contents are not required by
+compilation or non-cloud tests.
 The API is started manually after preparation; no API process or migration is
 launched automatically.
 
@@ -822,40 +857,36 @@ The script never logs in, generates service-account keys, selects a project,
 changes IAM, calls cloud resources or edits private deployment settings.
 See the official [Google Cloud CLI APT instructions](https://docs.cloud.google.com/sdk/docs/install-sdk#deb).
 
-### Google authentication without another environment
+### Google authentication through the existing external file
 
-No ADC mount or selector is imposed by the tracked devcontainer. Missing credentials
-do not prevent its startup, ordinary compilation or non-cloud tests. Existing
-`BlacksmithDeployment__Enabled`, indexed approved projects and optional
-`GOOGLE_APPLICATION_CREDENTIALS` pass through `.env` unchanged. The adapter still
-resolves credentials lazily. Real mutation still requires valid credentials,
-Development, developer enablement, the exact approved project and request consent.
+The single devcontainer restores the original external ADC bind:
 
-A developer can deliberately run `gcloud auth application-default login` inside
-the SDK when cloud work is needed. This is a **manual** authentication action,
-never a setup command executed by this project; it may require reauthentication
-when the container is rebuilt. Application Default Credentials are distinct from
-ordinary gcloud account login. Do not use `gcloud init` as an automatic setup step.
-See [Google's local ADC guidance](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment).
+| Location | Path |
+| --- | --- |
+| Host source, resolved before container creation | `$HOME/.config/blacksmith/gcp-service-account.json` |
+| Read-only container target | `/run/secrets/blacksmith/gcp-service-account.json` |
+| Private `.env` selector | `GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/blacksmith/gcp-service-account.json` |
 
-Optional file mounts in an image-based `devcontainer.json` are static; an absent
-bind source cannot be conditionally omitted by an environment variable alone.
-To keep startup credential-free, no automatic external file mount is added.
-For operators who need an existing external service-account file, the minimal
-**proposal for review** is to add a deliberate read-only mount to this **same**
-configuration, only after verifying the host file exists:
+The tracked source uses `${localEnv:HOME}`, not a machine-specific absolute path.
+The existing source file was verified by metadata only; it was not opened or
+copied. Keep it outside Git and readable by Docker. On a remote Docker host the
+bind source must exist on that host; this configuration assumes the local Docker
+workflow. A missing source makes container creation fail rather than silently
+switching credentials. No second environment is provided.
 
-```json
-"mounts": [
-  "type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly"
-]
-```
+Rebuilding the SDK reattaches the same external file and injects the selector
+from the same `.env`. The adapter still resolves ADC lazily. Compilation and
+non-cloud tests do not authenticate, but the configured file bind must exist to
+create this particular devcontainer. Isolated automated validation uses an invalid
+synthetic file at a temporary external source with the same target/read-only mode;
+it never mounts the developer's credentials.
 
-Then set `GOOGLE_APPLICATION_CREDENTIALS` to the container target in the existing
-private `.env` and rebuild the SDK deliberately. That explicit local choice makes
-the source file a prerequisite for that developer; it is not enabled by default
-and does not require a second devcontainer/Compose file. Do not copy credentials
-into the repository. Remote Docker requires the file on the Docker host.
+No automatic login, key generation, IAM change or project selection occurs.
+Google Cloud CLI remains installed by default; CLI login and application ADC are
+separate mechanisms. Real mutation still requires valid ADC, Development mode,
+explicit enablement, an exact approved project and request consent. File presence
+and successful mounting do not prove credential validity or IAM permissions;
+real cloud operations were not executed for this issue.
 
 ### Build, run and verify the API
 
@@ -863,6 +894,9 @@ In the devcontainer terminal after successful post-create:
 
 ```bash
 cd /workspaces/backend
+test "$GOOGLE_APPLICATION_CREDENTIALS" = /run/secrets/blacksmith/gcp-service-account.json
+test -r "$GOOGLE_APPLICATION_CREDENTIALS"
+gcloud --version
 dotnet build BlacksmithBackend.sln --configuration Release --no-restore
 dotnet run --project src/CloudServices.Api --urls http://0.0.0.0:5100
 ```
@@ -908,10 +942,10 @@ same application settings, adapting the DB connection to `Host=127.0.0.1` and th
 published `POSTGRES_PORT`, rather than the container-only hostname `db`:
 
 ```bash
-read -r -s -p 'Host Npgsql connection from private configuration: ' ConnectionStrings__BlacksmithDb
-export ConnectionStrings__BlacksmithDb
+read -r -s -p 'Host Npgsql connection from private configuration: ' BLACKSMITH_DB_CONNECTION_STRING
+export BLACKSMITH_DB_CONNECTION_STRING
 dotnet run --project src/CloudServices.Api --urls http://127.0.0.1:5100
-unset ConnectionStrings__BlacksmithDb
+unset BLACKSMITH_DB_CONNECTION_STRING
 ```
 
 Developer cloud policy must likewise be supplied explicitly for direct host use;
@@ -1025,9 +1059,11 @@ with separate DB networks/volumes and random loopback host ports. It starts the
 Compose SDK service. Startup uses `--skip-post-create` only to preload a copied
 NuGet cache when supplied, then runs the real configured lifecycle hook with
 `run-user-commands`. It checks real gcloud installation and repeated preparation,
-unmodified developer flags/ADC selector, root cache compatibility, Release build,
-non-cloud .NET tests, API port 5100, and DB connectivity with a delimiter/quote-
-containing synthetic password. A separate disposable unhealthy DB verifies bounded
+canonical developer flags/ADC selector and multiple project entries, root cache
+compatibility, Release build, non-cloud .NET tests, both frontend test-host builds,
+API port 5100, and DB connectivity with a delimiter/quote-containing synthetic
+password. The external ADC source alone is replaced by an invalid temporary
+fixture; Docker mount metadata must show the configured target and read-only mode. A separate disposable unhealthy DB verifies bounded
 failure. No migration or cloud deployment is executed.
 
 `BLACKSMITH_TOOLING_NUGET_CACHE` optionally supplies a **copy** of a package cache;
@@ -1039,8 +1075,10 @@ SDK identified by its generated workspace label and the generated Compose projec
 volumes, restoring ownership of its temporary root-written snapshot first.
 
 This validates CLI startup and lifecycle commands, not the graphical VS Code
-connection, port-forward UI, HTTPS or Godot E2E. Real GCP authentication and the
-manual external credential-mount proposal remain operator checks.
+connection, port-forward UI, HTTPS or Godot E2E. The real ADC file is never
+mounted by tests; its validity, actual cloud authorization and the reconstructed
+development database connection remain operator checks. Frontend test hosts are
+compiled rather than executed because their normal startup applies migrations.
 
 Run from `backend/`, with .NET 8 and restored dependencies:
 

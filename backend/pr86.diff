@@ -1,0 +1,2047 @@
+diff --git a/README.md b/README.md
+index eae9bb5..4ec83d5 100644
+--- a/README.md
++++ b/README.md
+@@ -210,7 +210,7 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
+ 
+ ![Blacksmith development environments](images/blacksmith-dev-environments.png)
+ 
+-*Development workflow overview: the existing frontend installer prepares Dart and the extension for Godot on the host. Running the graphical editor inside a container is not established by the current setup. The backend image supplies .NET; setup installs Google Cloud CLI without authenticating.*
++*Development workflow overview: the existing frontend installer prepares Dart and the extension for Godot on the host. Running the graphical editor inside a container is not established by the current setup. The backend image supplies .NET; Google Cloud access is optional.*
+ 
+ ### Frontend Devcontainer
+ 
+@@ -223,10 +223,10 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
+ 
+ ### Backend Devcontainer
+ 
+-The standalone .NET 8 SDK devcontainer joins the PostgreSQL/pgAdmin Compose network
+-and forwards API port 5100 locally. Setup installs/verifies gcloud and restores
+-.NET dependencies without authenticating. Credentials are optional for startup;
+-deployment settings and database/schema preparation remain developer-controlled.
++The .NET 8 SDK devcontainer shares the PostgreSQL/pgAdmin Compose network and
++forwards API port 5100 locally. Setup restores .NET tools and dependencies without
++gcloud or ADC. Cloud credentials require the explicit cloud configuration;
++database credentials and schema preparation remain operator-controlled steps.
+ 
+ Follow [backend setup and migration instructions](backend/README.md#local-development-and-database-migrations)
+ for exact paths, environment keys, Compose services, startup and health checks.
+diff --git a/backend/.devcontainer/cloud/devcontainer.json b/backend/.devcontainer/cloud/devcontainer.json
+new file mode 100644
+index 0000000..aba9978
+--- /dev/null
++++ b/backend/.devcontainer/cloud/devcontainer.json
+@@ -0,0 +1,43 @@
++{
++    "name": "Blacksmith backend (cloud opt-in)",
++    "dockerComposeFile": [
++        "../../docker-compose.yml",
++        "../docker-compose.cloud.yml"
++    ],
++    "service": "sdk",
++    "runServices": [
++        "db",
++        "pgadmin",
++        "sdk"
++    ],
++    "workspaceFolder": "/workspaces/backend",
++    "overrideCommand": false,
++    "shutdownAction": "none",
++    "forwardPorts": [
++        5100
++    ],
++    "portsAttributes": {
++        "5100": {
++            "label": "Blacksmith API",
++            "onAutoForward": "notify",
++            "requireLocalPort": true
++        }
++    },
++    "customizations": {
++        "vscode": {
++            "settings": {
++                "terminal.integrated.defaultProfile.linux": "bash",
++                "remote.localPortHost": "localhost"
++            },
++            "extensions": [
++                "ms-dotnettools.csharp",
++                "ms-dotnettools.csdevkit",
++                "ms-azuretools.vscode-docker",
++                "ms-dotnettools.vscode-dotnet-runtime"
++            ]
++        }
++    },
++    "postCreateCommand": "bash scripts/install_dependencies.sh",
++    "remoteUser": "root",
++    "updateRemoteUserUID": false
++}
+diff --git a/backend/.devcontainer/devcontainer.json b/backend/.devcontainer/devcontainer.json
+index b5fb298..12d7f43 100644
+--- a/backend/.devcontainer/devcontainer.json
++++ b/backend/.devcontainer/devcontainer.json
+@@ -1,7 +1,17 @@
+ {
+-    "name": "devcontainer: blacksmith_back",
++    "name": "Blacksmith backend (local)",
++    "dockerComposeFile": [
++        "../docker-compose.yml"
++    ],
++    "service": "sdk",
++    "runServices": [
++        "db",
++        "pgadmin",
++        "sdk"
++    ],
+     "workspaceFolder": "/workspaces/backend",
+-    "shutdownAction": "stopContainer",
++    "overrideCommand": false,
++    "shutdownAction": "none",
+     "forwardPorts": [
+         5100
+     ],
+@@ -28,16 +38,5 @@
+     },
+     "postCreateCommand": "bash scripts/install_dependencies.sh",
+     "remoteUser": "root",
+-    "updateRemoteUserUID": false,
+-    "image": "mcr.microsoft.com/dotnet/sdk:8.0",
+-    "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/workspaces/backend",
+-    "containerEnv": {
+-        "ASPNETCORE_URLS": "http://0.0.0.0:5100"
+-    },
+-    "runArgs": [
+-        "--network=${localEnv:BLACKSMITH_DOCKER_NETWORK:backend_default}",
+-        "--env-file",
+-        "${localWorkspaceFolder}/.env"
+-    ],
+-    "features": {}
++    "updateRemoteUserUID": false
+ }
+diff --git a/backend/.devcontainer/docker-compose.cloud.yml b/backend/.devcontainer/docker-compose.cloud.yml
+new file mode 100644
+index 0000000..9fb1341
+--- /dev/null
++++ b/backend/.devcontainer/docker-compose.cloud.yml
+@@ -0,0 +1,13 @@
++# Explicit opt-in; never loaded by the default devcontainer.
++services:
++  sdk:
++    environment:
++      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/blacksmith/gcp-service-account.json
++      BlacksmithDeployment__Enabled: ${BlacksmithDeployment__Enabled:-false}
++    volumes:
++      - type: bind
++        source: ${BLACKSMITH_ADC_FILE:?Set BLACKSMITH_ADC_FILE to an existing external ADC file}
++        target: /run/secrets/blacksmith/gcp-service-account.json
++        read_only: true
++        bind:
++          create_host_path: false
+diff --git a/backend/README.md b/backend/README.md
+index 53eda8d..b1fb64c 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -647,132 +647,113 @@ provider-controlled; this API does not override them or recursively empty bucket
+ 
+ ## Local development and database migrations
+ 
+-### One development environment
+-
+-The backend uses one [devcontainer](.devcontainer/devcontainer.json), based on
+-`mcr.microsoft.com/dotnet/sdk:8.0`, with root user, `/workspaces/backend`, and
+-`/root/.nuget/packages`. The original VS Code extensions and SDK workflow remain.
+-The single [Compose file](docker-compose.yml) manages **PostgreSQL and pgAdmin
+-only**. There is no Compose SDK service, profile, cloud override or alternate
+-backend environment. Closing VS Code stops its SDK container; Compose services
+-have a separate lifecycle.
+-
+-Framework/tool versions are unchanged: .NET target 8, EF Core/Npgsql/local
+-`dotnet-ef` **8.0.11**, Google.Cloud.Storage.V1 **4.13.0**, OpenAPI **8.0.22**,
+-Swashbuckle **6.6.2**. PostgreSQL uses `postgres:16`, pgAdmin `dpage/pgadmin4:8`.
+-The SDK image and Google CLI APT package follow their existing update channels;
+-this change does not upgrade project dependencies or pin an SDK patch.
+-
+-### Private environment configuration
+-
+-**`backend/.env` remains the only local environment file**, ignored by Git.
+-Do not replace it, add another environment file, print it or source it as shell
+-code. Keep its existing entries and values. The issue #85 inventory contained
+-only these names: `BlacksmithDeployment__Enabled`,
+-`BlacksmithDeployment__ApprovedProjects__0`, `BlacksmithDeployment__Token`.
+-The token is a legacy, unused setting, not a current authorization requirement.
+-No private values were changed; an operator must privately add the settings below.
+-
+-| Setting | Owner and purpose |
++### Tools and configuration ownership
++
++The target remains .NET 8, with EF Core/Npgsql and local `dotnet-ef` **8.0.11**,
++Google.Cloud.Storage.V1 **4.13.0**, OpenAPI **8.0.22** and Swashbuckle **6.6.2**.
++The SDK image remains `mcr.microsoft.com/dotnet/sdk:8.0` (floating patch), PostgreSQL
++`postgres:16` and pgAdmin `dpage/pgadmin4:8`. Use Docker Compose v2 supporting
++`up --wait --wait-timeout` and long bind syntax `create_host_path: false`
++(configuration checks were run with Compose 2.40.3).
++
++**`backend/.env` is the only local environment file.** It already exists in this
++workspace, is ignored by Git, and is never sourced as executable shell code.
++Do not replace it or introduce another environment file. Edit it privately to add
++missing settings, protect its permissions (0600), and do not commit it. Neither
++`dotnet` nor a host shell automatically loads this file.
++
++The inventory taken for issue #85 contained **names only**:
++`BlacksmithDeployment__Enabled`, `BlacksmithDeployment__ApprovedProjects__0`, and
++`BlacksmithDeployment__Token`. The token is a legacy, unused setting: the current
++API does not require it. No existing private values were changed. An operator
++must add the required database/application/pgAdmin settings below before creating
++the new Compose/devcontainer environment. Missing or empty required settings fail
++Compose validation with the variable name, without supplying fallback credentials.
++
++| Variable in the existing `.env` | Purpose / required value |
+ | --- | --- |
+-| `POSTGRES_USER` | Required Compose input: existing PostgreSQL role |
+-| `POSTGRES_PASSWORD` | Required Compose input: existing role password |
+-| `POSTGRES_DB` | Required Compose input: existing application database |
+-| `PGADMIN_DEFAULT_EMAIL` | Required Compose input: private pgAdmin login |
+-| `PGADMIN_DEFAULT_PASSWORD` | Required Compose input: private pgAdmin password |
+-| `ConnectionStrings__BlacksmithDb` | Application process: full Npgsql connection, using `Host=db;Port=5432` in the devcontainer and matching the existing database/role/password |
+-| `BlacksmithDeployment__Enabled` | Developer-controlled deployment enablement; application default is disabled when absent |
+-| `BlacksmithDeployment__ApprovedProjects__0` etc. | Developer-controlled exact approved project IDs; request consent remains required |
+-| `BlacksmithDeployment__Token` | Existing entry preserved; no token requirement is added |
+-| `GOOGLE_APPLICATION_CREDENTIALS` | Optional developer-controlled **container path** to valid ADC; no forced value, emptying or mount |
+-| `POSTGRES_PORT`, `PGADMIN_PORT` | Optional host ports, default 5432 and 8081; container ports stay 5432 and 80 |
+-| `POSTGRES_BIND_ADDRESS`, `PGADMIN_BIND_ADDRESS` | Optional host interfaces, default `127.0.0.1`; wider publishing is deliberate |
+-| `COMPOSE_PROJECT_NAME` | Optional host/Compose project selector; leave unset for the existing development volume |
+-| `BLACKSMITH_DOCKER_NETWORK` | Optional **host environment** setting read by Dev Containers; default `backend_default`, not loaded from the container's `.env` |
+-
+-The complete connection string remains explicit rather than being concatenated
+-in Bash or inserted into application startup. Npgsql credentials can contain
+-semicolons, quotes and whitespace, and the correct host/port changes across
+-network boundaries. Safe derivation would need a connection-string serializer
+-and a new environment-loading step. Keeping the existing application configuration
+-contract avoids that extra mechanism and any C# architecture change. Keep the
+-bootstrap variables and connection string consistent in the same private file.
+-For Npgsql, double-quote values containing delimiters and double embedded quotes;
+-the regression test uses a password with semicolons, quotes and spaces.
+-
+-The two consumers of `.env` have different syntax rules:
+-
+-- Docker `--env-file` injects literal `KEY=value` lines into the SDK process.
+-  Use single-line assignments without `export` or surrounding shell-quote wrappers;
+-  Npgsql quotes **inside** a connection string remain part of its value.
+-- Compose normally reads `.env` for interpolation and passes only the five explicit
+-  DB/pgAdmin `environment` settings to those containers. This does **not** export
+-  application settings into the SDK or host shell. Docker's `--env-file` provides
+-  SDK propagation; ASP.NET Core maps `__` to nested configuration keys.
+-- Compose also interprets quotes, `$` and some comment syntax. For a private value
+-  that does not round-trip literally through both readers, do not change the
+-  credential to fit the tooling. On the **host**, disable Compose's dotenv reader
+-  and enter the five literal values from the same private file via hidden prompts:
+-
+-```bash
+-export COMPOSE_DISABLE_ENV_FILE=1
+-read -r -s -p 'Existing POSTGRES_USER: ' POSTGRES_USER
+-read -r -s -p 'Existing POSTGRES_PASSWORD: ' POSTGRES_PASSWORD
+-read -r -s -p 'Existing POSTGRES_DB: ' POSTGRES_DB
+-read -r -s -p 'Existing PGADMIN_DEFAULT_EMAIL: ' PGADMIN_DEFAULT_EMAIL
+-read -r -s -p 'Existing PGADMIN_DEFAULT_PASSWORD: ' PGADMIN_DEFAULT_PASSWORD
+-export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB PGADMIN_DEFAULT_EMAIL PGADMIN_DEFAULT_PASSWORD
+-```
+-
+-Compose then interpolates the literal host environment values without parsing
+-another environment file. Keep these settings for **all** Compose-based commands
+-in that shell, including migration helpers; export optional ports/project settings
+-explicitly too if needed. The SDK continues reading the original raw `.env`.
+-Do not use `eval`, shell-source the file, or print values for debugging. Clear
+-private host exports when finished. This explicit fallback avoids introducing a
+-second file or a generic dotenv/connection-string loader.
+-
+-Missing/empty Compose-required settings fail with their variable names and no
+-credential defaults. A missing application connection does not block restore or
+-compilation, but must be supplied for persistence. For private validation use
+-`docker compose config --quiet`, not rendered configuration/environment dumps.
+-Protect `.env` (0600) and sanitize diagnostic logs before sharing.
+-See Docker's [environment precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/)
+-and [Compose environment controls](https://docs.docker.com/compose/how-tos/environment-variables/envvars/).
+-
+-### Existing data and manual transition
+-
+-Compose explicitly retains project `backend`, volume key `blacksmith_pgdata`,
+-Docker volume **`backend_blacksmith_pgdata`**, and network **`backend_default`**.
+-Container names are generated; use the unchanged service names `db` and `pgadmin`
+-with `docker compose ps -q SERVICE`. The standalone SDK is identified by VS Code's
+-container name/ID, not by Compose. No data, credentials, migration history or
+-existing services are changed automatically.
+-
+-Before an authorized recreation of existing containers:
+-
+-1. Add the missing private settings with the **existing** role/password/database,
+-   verifying the actual volume/network metadata. Stop if their identities differ;
+-   do not start an empty replacement database under another project name.
+-2. Environment variables initialize only an empty PostgreSQL data directory.
+-   They do not rotate a password or rename an existing database/role. Likewise,
+-   pgAdmin initialization variables do not automatically change an existing login.
+-3. Coordinate API/UI downtime and container replacement for changed port bindings
+-   or names. Preserve the named volume. Switching the SDK back to its original
+-   standalone configuration also requires a deliberate editor rebuild; no running
+-   development container is stopped or recreated by this implementation.
+-4. Leave `COMPOSE_PROJECT_NAME` unset and avoid `-p` for the existing installation.
+-   A distinct project intentionally gets a distinct volume/network. If using one,
+-   export `BLACKSMITH_DOCKER_NETWORK` on the host before opening VS Code so its SDK
+-   joins that project's actual network. This is not a DB migration mechanism.
+-
+-Previously committed development credentials remain in Git history. Any rotation
+-must be a separate operator-controlled action coordinated with database role and
+-private application settings; this issue does not rotate them or rewrite history.
+-
+-### Start PostgreSQL, then the devcontainer
+-
+-After the transition review and private configuration, from the host:
++| `POSTGRES_USER` | Required PostgreSQL role; match the role in the existing volume |
++| `POSTGRES_PASSWORD` | Required private PostgreSQL password; match the existing role password |
++| `POSTGRES_DB` | Required existing application database name |
++| `PGADMIN_DEFAULT_EMAIL` | Required private pgAdmin login email |
++| `PGADMIN_DEFAULT_PASSWORD` | Required private pgAdmin password |
++| `ConnectionStrings__BlacksmithDb` | Required full Npgsql connection string; use `Host=db;Port=5432` inside the SDK container, with the matching database/role/password |
++| `POSTGRES_PORT` | Optional published host port, default `5432`; container port stays 5432 |
++| `PGADMIN_PORT` | Optional published host port, default `8081`; container port stays 80 |
++| `POSTGRES_BIND_ADDRESS`, `PGADMIN_BIND_ADDRESS` | Optional host addresses, both default `127.0.0.1`; wider access must be deliberate |
++| `COMPOSE_PROJECT_NAME` | Optional isolated project identity; **leave unset for the existing development volume** |
++| `BLACKSMITH_ADC_FILE` | Cloud opt-in only: absolute path to an existing external ADC file on the Docker host |
++| `BlacksmithDeployment__Enabled` | Cloud opt-in only: absent means false; local SDK configuration always forces false |
++| `BlacksmithDeployment__ApprovedProjects__0` etc. | Cloud opt-in: exact approved project IDs; does not replace request consent |
++
++Do not put placeholders into a live database configuration. Obtain the current
++credentials privately. The database bootstrap variables and the full application
++connection string describe the same database, but are consumed by different
++processes; keep them consistent in this single private file. Use Npgsql quoting
++for a password containing connection-string delimiters. For Compose `.env` syntax,
++single-quote literal values containing `$`, spaces or interpolation-like text;
++quotes delimit the value and are not passed into the process. Do not use shell
++`source`, `eval` or command substitution to load secrets.
++
++The propagation rules are deliberate:
++
++1. Compose reads `backend/.env` for `${...}` interpolation; exported host variables
++   take precedence for interpolated settings. This alone exports nothing to the API.
++2. `db` and `pgadmin` receive only their explicit `environment` settings. The `sdk`
++   service explicitly loads `.env` with **`env_file`**, then its `environment` map
++   overrides the connection setting, API binding/environment and cloud flags.
++   Other file entries, including indexed project IDs, reach the SDK through
++   `env_file`; arbitrary host exports are not automatically copied into it.
++3. ASP.NET Core reads the SDK process environment. The `__` delimiter maps
++   `ConnectionStrings__BlacksmithDb` to `ConnectionStrings:BlacksmithDb`, overriding
++   appsettings. No application dotenv loader or C# behavior was added.
++4. Default SDK settings are `ASPNETCORE_ENVIRONMENT=Development`,
++   `ASPNETCORE_URLS=http://0.0.0.0:5100`, `BlacksmithDeployment__Enabled=false`, and
++   an empty ADC selector. The cloud override changes the selector and reads the
++   enablement flag explicitly; it defaults to false if not set.
++
++Use `docker compose config --quiet` to validate your private configuration.
++**Do not print `docker compose config`, `docker inspect` environment arrays, or
++`env` output with real settings.** Dev Containers diagnostic logs can also contain
++resolved Compose settings; keep them private and sanitize before sharing.
++See Docker's [environment precedence documentation](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/).
++
++### Existing data and the operator-controlled transition
++
++The Compose project now declares `name: backend`, retaining the historical Docker
++volume **`backend_blacksmith_pgdata`** and network **`backend_default`**. The volume
++key remains `blacksmith_pgdata`; no external volume renaming, copy, cleanup, role
++change or migration is performed. Fixed container names are removed: address the
++services as `db`, `pgadmin` and `sdk`, and use `docker compose ps -q SERVICE` to
++obtain IDs. No caller in the frontend fixture depends on a fixed container name.
++
++Before applying this configuration to an existing installation:
++
++1. Privately add the required values to the existing `.env`, matching the database
++   credentials and name already stored in the volume. Environment changes only
++   initialize an **empty** PostgreSQL data directory; they do not rotate a password,
++   rename a role/database, or update an existing pgAdmin installation's login.
++2. Check the existing volume/network names using Docker metadata. If they differ
++   from `backend_blacksmith_pgdata` / `backend_default`, stop and plan an explicit
++   transition; do not start another project and assume it contains your data.
++3. Schedule service replacement explicitly. Removing `container_name`, narrowing
++   published ports and changing the devcontainer configuration requires container
++   recreation. Coordinate any API/UI interruption and any pgAdmin settings you want
++   to retain; the old standalone SDK container is not adopted automatically.
++4. Reuse the **same** project and named volume when you authorize that recreation.
++   Do not run volume deletion commands. Do not change `COMPOSE_PROJECT_NAME` or use
++   `-p` on the existing installation: a different project creates a different volume.
++   Separate projects are appropriate only for intentionally separate test data.
++
++Previously tracked development credentials remain in Git history. Treat them as
++exposed and arrange a separate, operator-controlled rotation, updating the database
++role and private connection settings together. No credentials or Git history are
++rewritten by this configuration change. Existing services are not stopped or
++recreated as part of issue validation.
++
++### Start locally without Google Cloud
++
++Complete the transition review above first. On the host, from the repository root:
+ 
+ ```bash
+ cd backend
+@@ -781,85 +762,33 @@ docker compose up -d --wait --wait-timeout 60 db pgadmin
+ docker compose ps
+ ```
+ 
+-The DB healthcheck uses `pg_isready` (2-second interval, 3-second timeout, 20 retries,
+-5-second start period). pgAdmin requires `service_healthy`. The CLI wait is bounded
+-at 60 seconds and returns nonzero on failure; it does not stop failed containers.
+-Readiness does not prove password validity or current migrations. Inspect status/
+-logs privately on failure. Start Compose first so its network exists before the
+-standalone SDK joins it; opening VS Code does not orchestrate Compose services.
+-
+-Open **backend/** in VS Code and choose **Dev Containers: Reopen in Container**.
+-The single image-based configuration mounts that folder at `/workspaces/backend`,
+-joins `backend_default` (or the explicit host network override), loads `.env` using
+-Docker `--env-file`, and forwards 5100. It starts without an external ADC file.
+-The API is started manually after preparation; no API process or migration is
+-launched automatically.
++PostgreSQL has a `pg_isready` healthcheck (2-second interval, 3-second timeout,
++20 retries, 5-second start period). `pgadmin` and `sdk` require `service_healthy`;
++startup order is not used as a readiness signal. The CLI wait has a **60-second
++bound** and exits nonzero if readiness fails. A failed wait does not automatically
++stop the containers. Inspect the selected project's status/logs privately before
++retrying; a ready PostgreSQL server does not prove the application's password is
++valid or its schema is current.
+ 
+-### Dependency preparation and Google Cloud CLI
++Open **backend/** in VS Code and select the default
++[local Dev Container configuration](.devcontainer/devcontainer.json). It uses the
++same Compose file, project and service network, with workspace `/workspaces/backend`.
++The `sdk` service is behind the `devcontainer` profile, so ordinary Compose startup
++does not launch an SDK/API container. Dev Containers starts its selected `sdk`
++service and dependencies; it does **not** start the API process. Closing the editor
++uses `shutdownAction: none`, preserving services for other terminals.
+ 
+-Post-create runs:
++The post-create command now runs only the deterministic .NET preparation:
+ 
+ ```bash
+ bash scripts/install_dependencies.sh
+ ```
+ 
+-The same script is safe to run again. It checks the SDK first; if gcloud is absent,
+-it installs the official Google APT key/repository and `google-cloud-cli`, using
+-noninteractive commands and only missing `ca-certificates`, `curl`, `gnupg`
+-prerequisites. It maintains one entry in its dedicated repository file, and stops
+-for manual review instead of adding a duplicate alongside an operator-managed
+-Google repository elsewhere. It rejects unrelated content in the dedicated file.
+-When gcloud already exists it avoids APT/network installation, verifies `gcloud
+---version` and the core `gcloud storage --help` group, then restores .NET local tools
+-and `BlacksmithBackend.sln`. Broken installations/downloads/restore return nonzero.
+-`--help` performs no installation. The first missing-CLI installation requires root,
+-APT and Internet access; the original SDK container user remains root.
+-
+-No optional GCP packages are needed: the provider calls Google.Cloud.Storage.V1
+-in process, not `gsutil`, Kubernetes, App Engine or emulators. No optional components
+-are installed separately. CLI presence is independent of deployment enablement.
+-The script never logs in, generates service-account keys, selects a project,
+-changes IAM, calls cloud resources or edits private deployment settings.
+-See the official [Google Cloud CLI APT instructions](https://docs.cloud.google.com/sdk/docs/install-sdk#deb).
+-
+-### Google authentication without another environment
+-
+-No ADC mount or selector is imposed by the tracked devcontainer. Missing credentials
+-do not prevent its startup, ordinary compilation or non-cloud tests. Existing
+-`BlacksmithDeployment__Enabled`, indexed approved projects and optional
+-`GOOGLE_APPLICATION_CREDENTIALS` pass through `.env` unchanged. The adapter still
+-resolves credentials lazily. Real mutation still requires valid credentials,
+-Development, developer enablement, the exact approved project and request consent.
+-
+-A developer can deliberately run `gcloud auth application-default login` inside
+-the SDK when cloud work is needed. This is a **manual** authentication action,
+-never a setup command executed by this project; it may require reauthentication
+-when the container is rebuilt. Application Default Credentials are distinct from
+-ordinary gcloud account login. Do not use `gcloud init` as an automatic setup step.
+-See [Google's local ADC guidance](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment).
+-
+-Optional file mounts in an image-based `devcontainer.json` are static; an absent
+-bind source cannot be conditionally omitted by an environment variable alone.
+-To keep startup credential-free, no automatic external file mount is added.
+-For operators who need an existing external service-account file, the minimal
+-**proposal for review** is to add a deliberate read-only mount to this **same**
+-configuration, only after verifying the host file exists:
+-
+-```json
+-"mounts": [
+-  "type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly"
+-]
+-```
+-
+-Then set `GOOGLE_APPLICATION_CREDENTIALS` to the container target in the existing
+-private `.env` and rebuild the SDK deliberately. That explicit local choice makes
+-the source file a prerequisite for that developer; it is not enabled by default
+-and does not require a second devcontainer/Compose file. Do not copy credentials
+-into the repository. Remote Docker requires the file on the Docker host.
+-
+-### Build, run and verify the API
+-
+-In the devcontainer terminal after successful post-create:
++This runs `dotnet tool restore`, then `dotnet restore BlacksmithBackend.sln`, from
++the backend directory, regardless of the caller's working directory. Errors stop
++setup with a nonzero status. It does not install OS packages or gcloud, require
++ADC, or apply migrations. `--help` needs no SDK/cloud/DB. Run it again after changes
++to project dependencies or the tool manifest. In the container terminal:
+ 
+ ```bash
+ cd /workspaces/backend
+@@ -867,55 +796,97 @@ dotnet build BlacksmithBackend.sln --configuration Release --no-restore
+ dotnet run --project src/CloudServices.Api --urls http://0.0.0.0:5100
+ ```
+ 
+-HTTP launch profiles, including IIS Express, use 5100. HTTPS retains 7147 (IIS
+-Express SSL 44342). `--urls` remains an explicit override; DLL/`--no-launch-profile`
+-execution uses `ASPNETCORE_URLS` and needs an explicit environment selection when
+-Development is desired. Swagger is Development-only. HTTP-only use can warn about
+-HTTPS redirection; trusted-local forwarding does not substitute for external TLS.
+-
+-The container listens on `0.0.0.0:5100` for forwarding/container access. No Docker
+-host port is published by this SDK configuration. VS Code requests a localhost
+-forward; verify the Ports panel keeps it private/loopback, especially with remote
+-hosts. From the host with 5100 forwarded:
++Restore/build/non-cloud tests can also run with a host SDK, without any database
++or cloud credentials. If using a one-off SDK service for those operations,
++`docker compose run --rm --no-deps sdk bash scripts/install_dependencies.sh`
++skips DB startup (Compose still needs the required private configuration).
++The SDK remains root, keeping `/root/.nuget/packages` compatible with the frontend
++snapshot launcher; run restore to populate that cache in a new SDK container.
++No gcloud installation or ADC mount exists in the default configuration.
++
++PostgreSQL and pgAdmin publish only on host loopback by default. Custom host ports
++use `POSTGRES_PORT` / `PGADMIN_PORT`; container clients still use `db:5432`.
++Setting a bind address such as `0.0.0.0` deliberately widens access and requires
++an operator's network/security decision; this trusted local API has no authentication.
++
++The API listens on `0.0.0.0:5100` **inside the container** for forwarding/container
++access, and has no Docker-published host port. Dev Containers forwards 5100 locally
++(`remote.localPortHost=localhost`, requested local port 5100); verify the Ports panel
++keeps the forward private/loopback, especially on remote Docker/SSH hosts. Container
++binding and host exposure are different boundaries. HTTP launch settings use
++`http://localhost:5100`, including IIS Express; HTTPS keeps
++`https://localhost:7147` plus HTTP 5100 (IIS Express SSL port 44342 is retained).
++`--urls` explicitly overrides those profiles; `--no-launch-profile` lets the process
++use its `ASPNETCORE_URLS`. Explicit test-harness port overrides remain supported.
++
++From the host with 5100 forwarded:
+ 
+ ```bash
+ curl --fail http://localhost:5100/cloud_services/ping
+ curl --fail http://localhost:5100/db/ping
+ ```
+ 
+-The first is a read-only non-cloud reachability check (also in the `.http` example);
+-the second checks database time/connectivity, not migrated schema. Local CRUD needs
+-the prepared schema; **startup never applies migrations**. Frontend
+-`BLACKSMITH_BACKEND_URL` still defaults to `http://localhost:5100`; explicit fixture
+-ports remain valid. The unchanged frontend snapshot launcher takes the SDK ID and
+-uses `/workspaces/backend`, root's NuGet cache and the SDK's connection setting.
+-Find the standalone SDK in VS Code/Docker, for example from `backend/` on the host:
+-
+-```bash
+-docker ps --filter "label=devcontainer.local_folder=$PWD" --format '{{.ID}} {{.Names}}'
+-```
+-
+-Supply that ID through `DOTNET_CONTAINER` when using the legacy migration helper;
+-its machine-specific default cannot identify every developer's SDK. `PG_USER` is
+-also independent: supply the existing database role, and respect the helper's
+-fixed database assumption described below. No migration runner refactor is included.
+-The private PostgreSQL test runner remains separate and needs its own unprivileged
+-OS user and server binaries; the SDK's root user is intentionally unchanged.
++The first is a read-only reachability check without a DB/cloud call; it is also the
++request in `src/CloudServices.Api/CloudServices.Api.http`. The second tests database
++connectivity/time, **not migrations**. Local Design/resource operations require
++PostgreSQL and a deliberately prepared schema. Startup never applies migrations.
++Frontend `BLACKSMITH_BACKEND_URL` still defaults to `http://localhost:5100`; set it
++explicitly for another forwarded URL. Other containers must route to the API
++container, rather than their own localhost.
+ 
+-A host SDK can build/test without cloud authentication. For direct host API use,
+-`.env` is not automatically loaded into the host process. Privately supply the
+-same application settings, adapting the DB connection to `Host=127.0.0.1` and the
+-published `POSTGRES_PORT`, rather than the container-only hostname `db`:
++For **direct host API execution**, `.env` interpolation does not export application
++settings into the host shell. Supply `ConnectionStrings__BlacksmithDb` privately
++from the same file, adapting the connection to `Host=127.0.0.1` and the published
++`POSTGRES_PORT`. One interactive Bash option avoids values in shell history/output:
+ 
+ ```bash
+-read -r -s -p 'Host Npgsql connection from private configuration: ' ConnectionStrings__BlacksmithDb
++read -r -s -p 'Local host DB connection (from private configuration): ' ConnectionStrings__BlacksmithDb
+ export ConnectionStrings__BlacksmithDb
++export BlacksmithDeployment__Enabled=false
+ dotnet run --project src/CloudServices.Api --urls http://127.0.0.1:5100
+ unset ConnectionStrings__BlacksmithDb
+ ```
+ 
+-Developer cloud policy must likewise be supplied explicitly for direct host use;
+-neither host `dotnet` nor Compose interpolation loads it automatically.
++Do not expect the host's connection string to use the container-only hostname `db`.
++Running a DLL/`--no-launch-profile` also requires selecting the desired ASP.NET
++Core environment explicitly. Swagger is Development-only. `UseHttpsRedirection`
++may warn about an unspecified HTTPS port for HTTP-only local use; explicit TLS
++configuration remains necessary for access beyond trusted local development.
++
++### Optional cloud-enabled development
++
++The SDK adapter still resolves credentials lazily. Metadata CRUD, dependency
++restore, builds and non-cloud tests do not need ADC or gcloud. The Google Cloud
++CLI is **optional** and no longer installed by post-create; if you need it, install
++it deliberately on your chosen host/container using the official
++[Google Cloud CLI instructions](https://cloud.google.com/sdk/docs/install).
++Installing the CLI does not enable deployment or authorize the API.
++
++To use real cloud operations deliberately:
++
++1. Obtain an appropriate external ADC/service-account file through your existing
++   private process. Protect the host file/directory (0600/0700); do not copy it into
++   the repository, fabricate credentials, or commit it.
++2. Add `BLACKSMITH_ADC_FILE` with its absolute Docker-host path to the **existing**
++   `.env`. Review existing `BlacksmithDeployment__Enabled` and indexed approved
++   project settings before using the cloud configuration; old private enablement
++   values are honored only by this opt-in configuration.
++3. Select [.devcontainer/cloud/devcontainer.json](.devcontainer/cloud/devcontainer.json)
++   in Dev Containers (CLI equivalent, if installed: `devcontainer up
++   --workspace-folder . --config .devcontainer/cloud/devcontainer.json`). It loads
++   the base Compose file plus [.devcontainer/docker-compose.cloud.yml](.devcontainer/docker-compose.cloud.yml).
++   Validate that combination privately with `docker compose -f docker-compose.yml
++   -f .devcontainer/docker-compose.cloud.yml config --quiet` before an authorized
++   container recreation. Switching configurations can replace the SDK service;
++   coordinate this explicitly rather than disturbing a running API.
++4. The override mounts the existing external file read-only at
++   `/run/secrets/blacksmith/gcp-service-account.json` and sets the ADC selector.
++   Missing source configuration fails; missing files are not created as directories.
++   The override defaults deployment to false, and **never sets it to true itself**.
++
++Actual mutation still requires Development, explicit enablement, exact project
++allowlist membership and per-request mutation consent. Tokens remain unnecessary.
++No real cloud operations are part of setup or normal validation.
+ 
+ ### Migration chain and deliberate application
+ 
+@@ -993,54 +964,39 @@ and never downgrade/purge lifecycle records while cloud outcomes remain relevant
+ 
+ ## Testing
+ 
+-Configuration/setup checks use Python's standard library. From the repository root:
++Configuration/setup regression checks use Python's standard library. From the
++repository root:
+ 
+ ```bash
+ python3 -m unittest discover -s backend/tests/tooling -v
+ bash -n backend/scripts/install_dependencies.sh
+ ```
+ 
+-The model checks need the Docker Compose CLI but no daemon. Synthetic temporary
+-fixtures replace the private `.env`; tests never read its values or real ADC.
+-They cover the single-environment contract, required settings, explicit special-
+-character handling, loopback/network/volume defaults, readiness, script compatibility,
+-CLI verification/install failure propagation, repeat execution and repository
+-handling. A test-only copy relocates APT paths and stubs executables for deterministic
+-installation logic checks; no privileged host changes or network calls are made.
+-
+-Five runtime cases are explicitly opt-in:
++The model checks need the Docker Compose CLI, not a running daemon. They copy the
++tracked configuration to a temporary directory and write **synthetic** `.env`
++fixtures there; they never load the private `backend/.env`. They check required
++settings, literal-value interpolation, loopback defaults and overrides, volume/
++network identity, readiness, cloud opt-in and setup failure propagation. Five
++runtime cases are skipped unless explicitly enabled:
+ 
+ ```bash
+ BLACKSMITH_TOOLING_DOCKER_TESTS=1 python3 -m unittest discover -s backend/tests/tooling -v
+ ```
+ 
+-They require Docker, the declared images, Internet for first gcloud installation,
+-and a Dev Containers CLI (standalone or the existing VS Code extension's bundled
+-CLI with Node). Set `BLACKSMITH_DEVCONTAINER_CLI` to a CLI executable or bundled
+-`.js` path if needed. An unavailable CLI is reported as a skip, not success.
+-
+-Runtime validation creates generated `blacksmith_issue85_<UUID>` Compose projects
+-with separate DB networks/volumes and random loopback host ports. It starts the
+-**actual single image-based devcontainer via the CLI**, rather than substituting a
+-Compose SDK service. Startup uses `--skip-post-create` only to preload a copied
+-NuGet cache when supplied, then runs the real configured lifecycle hook with
+-`run-user-commands`. It checks real gcloud installation and repeated preparation,
+-unmodified developer flags/ADC selector, root cache compatibility, Release build,
+-non-cloud .NET tests, API port 5100, and DB connectivity with a delimiter/quote-
+-containing synthetic password. A separate disposable unhealthy DB verifies bounded
+-failure. No migration or cloud deployment is executed.
+-
+-`BLACKSMITH_TOOLING_NUGET_CACHE` optionally supplies a **copy** of a package cache;
+-it is copied into the disposable SDK, never mounted writable. Offline snapshot
+-restore then uses only that cache and disables NuGet vulnerability auditing; it
+-never changes repository restore settings. `BLACKSMITH_TOOLING_RESULTS` optionally
+-retains synthetic logs/counters outside the repository. Cleanup removes only the
+-SDK identified by its generated workspace label and the generated Compose project/
+-volumes, restoring ownership of its temporary root-written snapshot first.
+-
+-This validates CLI startup and lifecycle commands, not the graphical VS Code
+-connection, port-forward UI, HTTPS or Godot E2E. Real GCP authentication and the
+-manual external credential-mount proposal remain operator checks.
++Those cases need Docker access and the declared images. They create generated
++`blacksmith_issue85_<UUID>` projects, separate networks/volumes, synthetic private
++settings and random host ports. Cleanup deletes **only those test projects and
++their volumes**. They exercise actual process environment propagation, cloud mount
++metadata with an invalid dummy file, missing-file rejection, bounded unhealthy DB
++failure, restore/build/non-cloud suites and the existing API/DB ping endpoints.
++No EF migration is applied. `BLACKSMITH_TOOLING_NUGET_CACHE` can point to a copy of
++a package cache for offline restore; it is copied into the disposable SDK rather
++than mounted writable. With that option, the temporary snapshot uses only the
++cache package source and disables NuGet vulnerability auditing; it does not change
++repository restore settings. `BLACKSMITH_TOOLING_RESULTS` optionally retains logs
++and TRX counters at a chosen external path. Never supply an ADC or a live DB
++connection for these checks. Full editor forwarding and Godot E2E remain separate
++manual/integration checks; static configuration tests do not establish those.
+ 
+ Run from `backend/`, with .NET 8 and restored dependencies:
+ 
+diff --git a/backend/docker-compose.yml b/backend/docker-compose.yml
+index d498ab1..64b7fee 100644
+--- a/backend/docker-compose.yml
++++ b/backend/docker-compose.yml
+@@ -33,6 +33,25 @@ services:
+       db:
+         condition: service_healthy
+ 
++  sdk:
++    profiles: [devcontainer]
++    image: mcr.microsoft.com/dotnet/sdk:8.0
++    user: root
++    working_dir: /workspaces/backend
++    command: [sleep, infinity]
++    volumes:
++      - .:/workspaces/backend
++    env_file: .env
++    environment:
++      ConnectionStrings__BlacksmithDb: ${ConnectionStrings__BlacksmithDb:?Set ConnectionStrings__BlacksmithDb in backend/.env}
++      ASPNETCORE_ENVIRONMENT: Development
++      ASPNETCORE_URLS: http://0.0.0.0:5100
++      # The local configuration stays cloud-disabled even with an old private .env.
++      BlacksmithDeployment__Enabled: "false"
++      GOOGLE_APPLICATION_CREDENTIALS: ""
++    depends_on:
++      db:
++        condition: service_healthy
+ 
+ volumes:
+   blacksmith_pgdata:
+diff --git a/backend/issue_85_report.md b/backend/issue_85_report.md
+index bb833ae..e7393c7 100644
+--- a/backend/issue_85_report.md
++++ b/backend/issue_85_report.md
+@@ -1,249 +1,183 @@
+-# Issue #85 / PR #86 — Development environment revision
+-
+-## Result
+-
+-The review requested configuration cleanup within the original development
+-workflow. This revision restores one standalone SDK devcontainer and one Compose
+-file for PostgreSQL/pgAdmin, installs Google Cloud CLI by default, and preserves
+-developer-owned deployment settings. It retains the credential externalization,
+-loopback bindings, PostgreSQL readiness and port 5100 improvements.
+-
+-Changes are on the existing `issue_85` branch, revising implementation commit
+-`f2dad2a`. No new issue, branch or pull request was created and no merge was
+-performed. No domain/controller/service/repository/provider/schema changes,
+-framework upgrades, dispatcher, CI workflow or frontend refactor are included.
+-
+-## Decisions corrected following review
+-
+-| Rejected first implementation | Final implementation |
+-| --- | --- |
+-| Separate local/cloud devcontainer configurations | One image-based `.devcontainer/devcontainer.json`, using the original base-branch SDK setup as reference |
+-| Compose SDK service and profile | Compose manages only `db` and `pgadmin`; VS Code manages its standalone SDK |
+-| Cloud-specific Compose override | Removed; only `docker-compose.yml` remains |
+-| Forced deployment disablement and empty ADC selector | Removed; developer settings pass through Docker `--env-file` unchanged |
+-| Optional gcloud installation | Required default setup dependency, installed only when missing and verified on every preparation run |
+-| Compose-managed SDK lifecycle / editor shutdown leaves SDK running | Original image-based lifecycle: closing the editor stops its SDK container; DB services remain separately managed |
+-
+-Root user, .NET SDK 8 image, `/workspaces/backend`, VS Code extensions, and the
+-root NuGet cache contract are preserved. The workspace bind is expressed using
+-`workspaceMount`, avoiding a duplicate default mount at the same destination.
+-
+-## Final relevant directory structure
+-
+-```text
+-backend/
+-  .env                              # existing private file, ignored and unchanged
+-  .config/dotnet-tools.json          # existing pinned EF tool, unchanged
+-  .devcontainer/
+-    devcontainer.json               # the only backend devcontainer configuration
+-  docker-compose.yml                # db + pgadmin only
+-  scripts/
+-    install_dependencies.sh         # gcloud install/check + .NET preparation
+-    migrations.sh                   # unchanged legacy helper
+-    test-postgresql.sh              # unchanged private-server test helper
+-  src/CloudServices.Api/
+-    Properties/launchSettings.json  # HTTP 5100; retained HTTPS support
+-    CloudServices.Api.http          # existing read-only /cloud_services/ping
+-  tests/tooling/
+-    test_configuration.py           # standard-library model/setup regression checks
+-    test_configuration_runtime.py   # actual CLI + isolated Docker checks
+-  README.md                         # maintained backend documentation entry point
+-  issue_85_report.md                 # this updated implementation/PR report
+-```
+-
+-The removed files are `.devcontainer/cloud/devcontainer.json` and
+-`.devcontainer/docker-compose.cloud.yml`. No additional permanent documentation or
+-environment files were introduced. The referenced original scripts audit was
+-already absent from this checkout; none was removed by this revision.
+-
+-## Configuration and data preservation
+-
+-- The existing `.env` was inventoried by variable **names only**, preserved byte
+-  for byte, and remains ignored/untracked. Existing deployment enablement,
+-  approved-project and legacy token entries were not edited or printed.
+-- The operator must add `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`,
+-  `PGADMIN_DEFAULT_EMAIL`, `PGADMIN_DEFAULT_PASSWORD`, and the application setting
+-  `ConnectionStrings__BlacksmithDb` privately, using the actual existing values.
+-  No passwords/roles/databases were invented, replaced or rotated.
+-- A separate connection string is retained deliberately. Safe derivation needs
+-  Npgsql-aware escaping and a choice between container `db:5432` and host loopback/
+-  published port. Adding a serializer/environment loader would expand this
+-  configuration-only revision. Keep the bootstrap variables and full application
+-  connection consistent in the same private file; Npgsql quoting is documented
+-  and exercised with semicolons, embedded quotes and whitespace.
+-- Docker loads raw single-line `KEY=value` entries with `--env-file`. Compose uses
+-  its own dotenv/interpolation parser and passes only explicit DB/admin settings.
+-  Neither mechanism shell-sources the file, and Compose interpolation alone does
+-  not export application settings to the SDK or host.
+-- For values interpreted differently by Compose (for example literal `$`), the
+-  README documents the explicit host fallback: `COMPOSE_DISABLE_ENV_FILE=1` plus
+-  hidden input/export of the five existing values from the same private file.
+-  This avoids a second file, silent credential rewriting or an executable loader.
+-  A focused regression check covers that literal-value path.
+-- Compose project `backend`, volume key `blacksmith_pgdata`, physical volume
+-  `backend_blacksmith_pgdata`, network `backend_default`, service names `db` and
+-  `pgadmin`, and their existing persistence responsibilities are retained.
+-  PostgreSQL/pgAdmin credentials are required environment inputs without secret
+-  defaults; host bindings remain loopback with explicit port/interface overrides.
+-- The standalone devcontainer joins `backend_default`, with an optional **host**
+-  `BLACKSMITH_DOCKER_NETWORK` override for an intentionally different project.
+-  The Docker client resolves this before the container environment file is loaded.
+-- The PostgreSQL healthcheck remains; pgAdmin requires health and documented
+-  `compose up --wait --wait-timeout 60` bounds readiness. The SDK does not start or
+-  recreate Compose services: start the intended DB/network first.
+-
+-Changing PostgreSQL initialization variables does not change credentials already
+-stored in the existing volume. Container-name/port changes from the initial PR
+-still need an operator-planned recreation, preserving that volume. Existing
+-services, roles, data, schema, migrations and volumes were not changed in this
+-validation. Previously committed credentials remain in Git history; any rotation
+-is a separate coordinated operator action, not part of this revision.
+-
+-## Dependency preparation and cloud behavior
+-
+-`install_dependencies.sh` now:
+-
+-1. Handles help/argument errors without side effects and checks the .NET SDK.
+-2. Checks whether gcloud is installed. Only the missing case uses root/APT, checks
+-   installed prerequisites, and installs the missing prerequisite packages plus
+-   `google-cloud-cli` using noninteractive commands.
+-3. Uses the official Google HTTPS APT key/repository procedure. The dedicated
+-   source file is written with one canonical entry instead of appended. Duplicate
+-   owned entries can be normalized during installation; unrelated entries or a
+-   Google source managed elsewhere cause a clear failure and manual review rather
+-   than silent overwriting or a second repository definition.
+-4. Verifies `gcloud --version` and the core `gcloud storage --help` command group.
+-   An existing broken CLI fails clearly instead of triggering an automatic reinstall.
+-5. Restores the pinned local .NET tools and `BlacksmithBackend.sln` from the backend
+-   directory, including when invoked from another directory with spaces in its path.
+-   Download, installation, verification and restore failures return nonzero.
+-
+-The provider uses Google.Cloud.Storage.V1 directly; no additional GCP components,
+-Kubernetes plugins, App Engine packages or emulators are required by the current
+-project. No optional components are installed separately. CLI presence does not
+-change deployment enablement, authenticate, select a project, generate service-
+-account keys, alter IAM or access cloud resources.
+-
+-No ADC bind mount or selector is forced. Credential-free startup, compilation and
+-non-cloud testing are supported. Developer-owned settings are preserved, including
+-an explicitly configured selector; real cloud operations still require valid ADC
+-and all existing Development/enablement/allowlist/request-consent safeguards.
+-
+-A single image-based config cannot cleanly omit a static file bind when the host
+-file is absent. The default therefore has no such mount. The README explains
+-manual ADC login when needed and proposes, **for operator review**, adding a
+-verified external read-only file bind to the same devcontainer configuration.
+-This proposal is not an automatic mount, second environment or new credential
+-file. It deliberately makes the source a prerequisite only for the developer who
+-opts into that local change. Authentication was not executed during validation.
+-
+-## Final development workflow
+-
+-1. Privately complete the existing `.env` using the matching stored database
+-   credentials and Npgsql connection, reviewing any special-character fallback.
+-2. From `backend/`, validate with `docker compose config --quiet` and start the
+-   existing intended DB project with `docker compose up -d --wait --wait-timeout
+-   60 db pgadmin`, after authorizing any required service recreation.
+-3. Open `backend/` in VS Code and reopen in its single devcontainer. Post-create
+-   installs/verifies gcloud and restores .NET tools/dependencies; it does not start
+-   the API, authenticate or migrate the database.
+-4. Build Release, then run `dotnet run --project src/CloudServices.Api --urls
+-   http://0.0.0.0:5100`. VS Code forwards 5100 locally. Check the existing read-only
+-   `/cloud_services/ping` and `/db/ping` endpoints. Database readiness/connectivity
+-   does not prove schema currency; migration application remains deliberate.
+-5. Run the existing .NET suites. Supply the standalone SDK ID explicitly to
+-   `DOTNET_CONTAINER` for the legacy migration helper; supply `PG_USER` when its
+-   old default does not match. Do not use destructive tests against the dev DB.
+-
+-The unchanged frontend snapshot launcher accepts the SDK ID and continues using
+-`/workspaces/backend`, `/root/.nuget/packages`, root execution and the SDK's private
+-connection setting. No frontend compatibility change was required. The existing
+-migration/private-PG helpers retain their interfaces and service/database/workspace
+-contracts. Their legacy container nickname, fixed database, stale help name and
+-private-server prerequisites are documented; their broader refactor remains deferred.
++# Issue #85 — Backend configuration and environment cleanup
++
++## Problem and result
++
++The default backend devcontainer required an external Google Cloud credential file
++and installed gcloud with privileged apt commands, even for local development.
++Compose and the devcontainer also embedded development credentials, exposed
++database/admin ports on all host interfaces, and disagreed with the API launch
++profiles about the HTTP port.
++
++Local development now uses the existing private `backend/.env`, a shared Compose
++configuration, loopback database/admin bindings and .NET-only preparation. Cloud
++access is an explicit alternate devcontainer configuration. API business logic,
++deployment safeguards, dependencies and database schema are unchanged.
++
++## Repository review and scope
++
++- Implementation started on `issue_85` at
++  `4e8be7d3cae97f7a9f6dbeb1d82d064a362f0322`, matching the audited commit cited by
++  [issue #85](https://github.com/dexterBEN/blacksmith/issues/85).
++- The referenced `backend/backend_scripts_audit.md` was absent from this checkout.
++  No audit report was removed or recreated; the ticket's findings were checked
++  against the current configuration, setup script and frontend fixture directly.
++- Only private environment **names** were inventoried:
++  `BlacksmithDeployment__Enabled`, `BlacksmithDeployment__ApprovedProjects__0`,
++  `BlacksmithDeployment__Token`. Database/application/pgAdmin variables therefore
++  require an operator's private additions before adopting the new configuration.
++- The existing `.env` was not modified, overwritten, committed or printed. A
++  before/after digest comparison confirms it is unchanged, and Git still ignores it.
++  No additional repository environment files were introduced.
++- Docker metadata confirmed the existing database volume and network are
++  `backend_blacksmith_pgdata` and `backend_default`. Their identities are preserved.
++
++## Changes
++
++### Private configuration and Compose
++
++- Removed tracked database/pgAdmin credentials and the devcontainer's embedded
++  connection string. Required interpolation fails clearly for missing **or empty**
++  settings, without credential defaults: `POSTGRES_USER`, `POSTGRES_PASSWORD`,
++  `POSTGRES_DB`, `PGADMIN_DEFAULT_EMAIL`, `PGADMIN_DEFAULT_PASSWORD`, and
++  `ConnectionStrings__BlacksmithDb`.
++- Kept `backend/.env` as the single local configuration source. Compose explicitly
++  maps database/admin variables; the SDK uses `env_file` plus documented environment
++  overrides. This provides real process propagation rather than relying on
++  interpolation to export variables implicitly. The file is never shell-sourced.
++- Declared Compose project `backend`, preserving the historical named volume and
++  network. Removed fixed container names; service names and Compose container IDs
++  replace machine-specific naming assumptions.
++- Bound PostgreSQL/pgAdmin to `127.0.0.1` by default. Host ports and bind addresses
++  are configurable through `POSTGRES_PORT`, `PGADMIN_PORT`,
++  `POSTGRES_BIND_ADDRESS` and `PGADMIN_BIND_ADDRESS`.
++- Added a bounded PostgreSQL healthcheck and `service_healthy` dependencies. The
++  documented startup command uses `up --wait --wait-timeout 60`; readiness failures
++  return nonzero and do not automatically stop services or modify their data.
++
++### Local and optional cloud development
++
++- Added a Compose `sdk` service behind the `devcontainer` profile. Both devcontainer
++  configurations share its image, workspace, network and readiness contract.
++  Ordinary DB/pgAdmin startup does not launch the SDK or API process.
++- Preserved .NET SDK 8, root execution, `/workspaces/backend`, and the
++  `/root/.nuget/packages` cache contract used by the existing frontend snapshot
++  launcher. No frontend files or fixtures were modified.
++- The default devcontainer has no credential mount and forces cloud deployment
++  off, including when an older private `.env` contains an enabled cloud flag.
++  Its ADC selector is empty. Closing the editor leaves services running.
++- Added `.devcontainer/cloud/devcontainer.json` and an explicit cloud Compose
++  override. `BLACKSMITH_ADC_FILE` selects an existing external host file mounted
++  read-only; missing paths are not silently created. The override defaults cloud
++  enablement to false and honors explicit private enablement only when selected.
++- Preserved the adapter's lazy credential resolution and all existing Development,
++  project allowlist and per-request consent safeguards. No token requirement was
++  added. No Google Cloud operations were performed.
++- Replaced default apt/gcloud installation with .NET preparation only:
++  `dotnet tool restore`, then `dotnet restore BlacksmithBackend.sln`. The script
++  works from other directories, handles spaces, provides side-effect-free help,
++  reports a missing SDK clearly, and propagates failures. Optional CLI installation
++  is now a deliberate operator step linked to Google's official instructions.
++
++### API defaults and documentation
++
++- Aligned HTTP launch profiles, including IIS Express, with port `5100`;
++  HTTPS `7147` and IIS Express SSL port `44342` remain available.
++  Explicit `--urls` overrides and frontend fixture ports remain supported.
++- Replaced the obsolete WeatherForecast example with the existing read-only
++  `GET /cloud_services/ping`, which needs neither PostgreSQL nor GCP.
++- Kept container API binding `0.0.0.0:5100`, without Docker host port publishing;
++  Dev Containers requests a localhost forward. The README distinguishes container
++  listening, host forwarding, host SDK execution and database host/container ports.
++- Updated `backend/README.md` with variable ownership, literal-value quoting,
++  private setup, readiness, cloud opt-in and existing-volume transition steps.
++  Updated only the stale backend setup summary in the root README. The backend
++  README remains the maintained backend documentation entry point.
+ 
+ ## Validation
+ 
+-No new test framework dependencies were introduced. Rejected architecture tests
+-were removed or rewritten to verify the single image-based environment and actual
+-installation behavior. All runtime DB writes were limited to new isolated test
+-projects/databases; no EF migration or real cloud operation was executed.
++Validation uses Python's standard library and synthetic temporary configuration;
++no new test framework dependencies were added. Compose version: `2.40.3`.
+ 
+-| Validation | Result |
++| Check | Result |
+ | --- | --- |
+-| Bash syntax for all three existing backend scripts | Passed |
+-| JSON / single devcontainer / Compose model and script checks | 18 regression checks passed |
+-| Actual Dev Containers CLI startup and configured post-create hook | Passed with VS Code extension's bundled CLI 0.91.0 |
+-| Real gcloud APT installation | Passed; `google-cloud-cli` 594.0.1-0 installed, CLI/core storage help verified without authentication |
+-| Repeated dependency preparation | Passed; APT history, repository and key metadata unchanged, one repository entry |
+-| Actual environment propagation | Passed; synthetic deployment flag/allowlist/token/ADC selector unchanged, no external ADC mount, root cache preserved |
+-| Loopback bindings / bounded unhealthy DB failure | Passed in isolated Docker environments |
+-| Complete tooling run | 23 passed: 18 model/setup checks + 5 runtime checks |
+-| Local tools and solution restore | Passed in actual configured lifecycle hook |
+-| Release solution build | Passed, 0 warnings / 0 errors |
+-| Application tests | 97 passed |
+-| Integration tests | 136 passed |
+-| PostgreSQL-specific facts | 50 skipped; `BLACKSMITH_TEST_POSTGRES` explicitly empty |
+-| API startup / DB connection on port 5100 | Passed against the disposable DB with a quote/delimiter-containing synthetic password |
+-| Migration helper compatibility | Bash syntax, help/dry-run and unchanged service/database/workspace interfaces checked; no apply/rehearsal executed |
+-| Private file preservation / final cleanup | `.env` digest unchanged, ignored and untracked; no synthetic SDK containers, networks or volumes remain; original PostgreSQL/pgAdmin IDs remain running |
++| `bash -n backend/scripts/install_dependencies.sh` | Passed |
++| Python syntax; devcontainer/launch JSON parsing | Passed |
++| Configuration/setup regression checks | 15 passed; includes missing/empty settings, literal dollars/spaces, overrides, historical volume/network names, cloud separation and setup failure propagation |
++| Opt-in isolated Docker checks | 5 passed; complete tooling run: 20 passed, including successful ownership restoration and cleanup |
++| Local .NET tools and solution restore | Passed in disposable SDK without usable ADC or gcloud |
++| Release solution build | Passed, 0 warnings and 0 errors |
++| `Blacksmith.Application.Tests` | 97 passed |
++| `Blacksmith.IntegrationTests` | 136 passed |
++| `Blacksmith.PostgreSql.Tests` | 50 skipped with `BLACKSMITH_TEST_POSTGRES` explicitly empty |
++| Existing `/cloud_services/ping` and `/db/ping` on 5100 | Passed against disposable API/PostgreSQL, without applying migrations |
++| Private `.env` preservation and Git ignore | Passed |
++| Final Docker cleanup / existing services | No test containers, networks or volumes remain; original PostgreSQL/pgAdmin container IDs remain running |
++| Whitespace validation | `git -c core.whitespace=cr-at-eol diff --check` passed; existing CRLF files retain their line endings |
+ 
+ Commands from the repository root:
+ 
+ ```bash
+-python3 -m unittest discover -s backend/tests/tooling -p test_configuration.py -v
++python3 -m unittest discover -s backend/tests/tooling -v
+ bash -n backend/scripts/install_dependencies.sh
+-bash -n backend/scripts/migrations.sh
+-bash -n backend/scripts/test-postgresql.sh
+ 
+ BLACKSMITH_TOOLING_DOCKER_TESTS=1 \
+ BLACKSMITH_TOOLING_NUGET_CACHE=/tmp/blacksmith-issue85-nuget \
+-BLACKSMITH_TOOLING_RESULTS=/tmp/blacksmith-issue85-review-results \
++BLACKSMITH_TOOLING_RESULTS=/tmp/blacksmith-issue85-results \
+ python3 -m unittest discover -s backend/tests/tooling -v
+ ```
+ 
+-The full run completed successfully in 222.749 seconds. The documented literal-
+-dollar fallback regression was also run separately after its final adjustment.
+-Without runtime opt-in, the five Docker/CLI cases are explicitly skipped.
+-
+-The runtime harness uses a generated workspace and `blacksmith_issue85_<UUID>`
+-Compose project, private network/volume, synthetic credentials and random loopback
+-host ports. It invokes the installed extension's actual CLI with `up
+---skip-post-create`, copies an existing package cache into that new SDK, then calls
+-`run-user-commands` to execute the real configured post-create hook. A temporary
+-NuGet.Config restricts the snapshot to that copied cache and `NuGetAudit=false`;
+-repository restore settings and dependencies remain unchanged. Online NuGet
+-availability/vulnerability auditing was not validated. Google package installation
+-used the real public APT service. Logs/counters under
+-`/tmp/blacksmith-issue85-review-results` contain synthetic context only.
+-
+-Useful setup tests run without privileges/network by relocating APT paths in a
+-temporary script copy and stubbing commands. They cover missing/broken CLI,
+-installation/download/key/restore failures, missing prerequisites, duplicate owned
+-source entries, preservation of operator-managed/custom sources and repeat runs.
+-These mocks supplement the actual installation; they are not presented as runtime
+-proof on their own.
+-
+-## Remaining limitations and manual actions
+-
+-- Add the six missing private values to the existing `.env`; do not rotate the
+-  actual database role/password or replace its named volume to satisfy setup.
+-- Coordinate any existing container recreation manually. The SDK uses its original
+-  separate lifecycle and requires the correct Compose network to exist first.
+-- Use the documented literal-value fallback if the raw environment file cannot be
+-  interpreted consistently by Compose. Supply any nondefault ports/project
+-  explicitly when Compose's dotenv reader is disabled.
+-- Review the optional external ADC mount proposal only if that workflow is needed.
+-  The default starts without credentials; real cloud authentication/provisioning
+-  and the proposed mount were not tested or performed.
+-- The actual CLI startup/hook was validated, including installation and environment
+-  propagation. The graphical VS Code connection/forwarding UI, HTTPS/IIS Express,
+-  direct host SDK path and Godot E2E were not run. Frontend compatibility was
+-  checked against its unchanged launcher and actual SDK user/cache/connectivity.
+-- SQLite/integration passing and DB ping are not PostgreSQL schema/concurrency
+-  coverage. The 50 specialized facts remain explicitly skipped. The private PG
+-  runner still requires unprivileged execution and PostgreSQL server binaries;
+-  its full execution, migration backup/rehearsal/apply and future tooling phases
+-  are outside this revision.
+-
+-The revised implementation remains subject to PR review. It has not been merged.
++The default Python invocation runs 15 checks and skips the five explicitly opt-in
++Docker cases. Runtime validation creates generated `blacksmith_issue85_<UUID>`
++projects, separate networks/volumes, random loopback host ports and synthetic
++credentials. It verifies actual SDK environment values, Docker port bindings,
++read-only mount metadata using an invalid dummy file, missing-file rejection,
++bounded failure for a deliberately unhealthy PostgreSQL server, and API/DB pings.
++The test helper returns its temporary root-written files to the host user before
++cleanup; it never changes permissions on the working repository.
++
++The .NET commands inside the disposable snapshot were:
++
++```bash
++bash scripts/install_dependencies.sh
++dotnet build BlacksmithBackend.sln --configuration Release --no-restore --nologo
++dotnet test BlacksmithBackend.sln --configuration Release --no-build --no-restore \
++  --logger trx --results-directory /workspaces/backend/test-results
++```
++
++An existing package cache was copied out of the stopped SDK container and copied
++into the disposable SDK. For offline repeatability, the temporary snapshot used
++only that cache as its NuGet source and `NuGetAudit=false`. No repository NuGet
++configuration changed; online package availability/vulnerability auditing was not
++validated. Runtime logs/counters retained under `/tmp/blacksmith-issue85-results`
++contain synthetic test context, not private development configuration.
++
++## Required operator steps and limits
++
++1. Privately add the six required settings to the existing `.env`, matching the
++   database/role/password already held in the existing volume. Use `Host=db` and
++   container port 5432 in the SDK connection. Direct host execution needs explicit
++   private environment injection with the published host address/port.
++2. Leave the development project identity unchanged. Coordinate any container
++   recreation required for the new names/bindings/devcontainer setup. This work did
++   not stop, recreate or start existing development services, delete their volumes,
++   rotate roles/passwords, modify data or apply migrations.
++3. Arrange credential rotation separately: removing values from tracked files
++   does not remove previously committed credentials from Git history. Environment
++   changes alone do not rotate credentials inside an existing PostgreSQL volume.
++4. Use the alternate cloud configuration only deliberately, with a protected
++   external ADC path and reviewed enablement/allowlist settings. No real credential
++   file contents were inspected and no real cloud resource was accessed.
++
++PostgreSQL health and `/db/ping` establish readiness/connectivity, not migrated
++schema correctness or PostgreSQL-specific concurrency coverage. The 50 skipped
++facts are not reported as passing. Full VS Code container recreation/port forwarding,
++HTTPS/IIS Express, direct host SDK execution and graphical Godot E2E were not run; frontend
++compatibility was checked against its unchanged launcher and the actual root SDK
++cache/user contract. Real cloud authentication/provisioning was not tested.
++
++The unified dispatcher, migration/backup hardening and migration-add documentation,
++private PostgreSQL runner refactoring, required PostgreSQL lane and CI remain
++deferred to later phases. In particular, `migrations.sh` retains its stale help name,
++fixed database/container assumptions and independent `PG_USER` setting; its behavior
++was not changed. No Dockerfile, framework/dependency upgrade, business logic,
++controller, provider, repository or schema change is included.
+diff --git a/backend/scripts/install_dependencies.sh b/backend/scripts/install_dependencies.sh
+index e534eb3..f7924cc 100644
+--- a/backend/scripts/install_dependencies.sh
++++ b/backend/scripts/install_dependencies.sh
+@@ -1,12 +1,12 @@
+ #!/usr/bin/env bash
+-# Prepare the existing SDK devcontainer; installing tools never authenticates GCP.
++# Prepare .NET only. Google Cloud CLI is optional and installed separately.
+ set +x
+ set -Eeuo pipefail
+ 
+ case "${1:-}" in
+   --help|-h)
+     echo 'Usage: bash scripts/install_dependencies.sh'
+-    echo 'Install/verify Google Cloud CLI, then restore local .NET tools and dependencies.'
++    echo 'Restore the pinned local .NET tools and solution dependencies (no cloud CLI).'
+     exit 0
+     ;;
+ esac
+@@ -19,63 +19,6 @@ if ! command -v dotnet >/dev/null 2>&1; then
+   exit 1
+ fi
+ 
+-fail() { echo "ERROR: $*" >&2; exit 1; }
+-
+-if ! command -v gcloud >/dev/null 2>&1; then
+-  [[ "$(id -u)" == 0 ]] || fail 'Installing Google Cloud CLI requires root; use the SDK devcontainer.'
+-  command -v apt-get >/dev/null 2>&1 || fail 'Google Cloud CLI setup requires a Debian/Ubuntu APT environment.'
+-  command -v dpkg-query >/dev/null 2>&1 || fail 'dpkg-query is required to check installed prerequisites.'
+-
+-  apt_sources_dir="/etc/apt/sources.list.d"
+-  source_file="$apt_sources_dir/google-cloud-sdk.list"
+-  key_file="/usr/share/keyrings/cloud.google.gpg"
+-  # Do not add another source alongside an operator-managed Google repository.
+-  for existing_source in "/etc/apt/sources.list" "$apt_sources_dir"/*.list "$apt_sources_dir"/*.sources; do
+-    [[ -f "$existing_source" && "$existing_source" != "$source_file" ]] || continue
+-    if grep -Eq '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.cloud\.google\.com/apt' "$existing_source"; then
+-      fail 'Google Cloud APT source exists outside google-cloud-sdk.list; consolidate it manually before retrying.'
+-    fi
+-  done
+-  if [[ -f "$source_file" ]] && grep -Evq '^[[:space:]]*(#.*)?$|^[[:space:]]*deb[[:space:]].*packages\.cloud\.google\.com/apt[[:space:]]+cloud-sdk[[:space:]]+main[[:space:]]*$' "$source_file"; then
+-    fail 'google-cloud-sdk.list contains custom entries; review it manually before retrying.'
+-  fi
+-
+-  missing_packages=()
+-  for package in ca-certificates curl gnupg; do
+-    if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != 'install ok installed' ]]; then
+-      missing_packages+=("$package")
+-    fi
+-  done
+-  if [[ ${#missing_packages[@]} -gt 0 ]]; then
+-    DEBIAN_FRONTEND=noninteractive apt-get update
+-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing_packages[@]}"
+-  fi
+-
+-  install_directory="$(mktemp -d "${TMPDIR:-/tmp}/blacksmith-gcloud-install.XXXXXXXX")"
+-  trap 'rm -rf -- "$install_directory"' EXIT
+-  install -d -m 0755 "$apt_sources_dir" "$(dirname -- "$key_file")"
+-  if [[ ! -s "$key_file" ]]; then
+-    curl --fail --silent --show-error --location https://packages.cloud.google.com/apt/doc/apt-key.gpg --output "$install_directory/key.asc"
+-    gpg --batch --yes --dearmor --output "$install_directory/key.gpg" "$install_directory/key.asc"
+-    install -m 0644 "$install_directory/key.gpg" "$key_file"
+-  fi
+-  # Replace the dedicated source with one canonical entry, never append duplicates.
+-  printf 'deb [signed-by=%s] https://packages.cloud.google.com/apt cloud-sdk main\n' "$key_file" > "$install_directory/google-cloud-sdk.list"
+-  install -m 0644 "$install_directory/google-cloud-sdk.list" "$source_file"
+-  DEBIAN_FRONTEND=noninteractive apt-get update
+-  DEBIAN_FRONTEND=noninteractive CLOUDSDK_SKIP_PY_COMPILATION=1 apt-get install -y --no-install-recommends google-cloud-cli
+-fi
+-
+-command -v gcloud >/dev/null 2>&1 || fail 'Google Cloud CLI installation did not provide gcloud.'
+-export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+-export CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1
+-export CLOUDSDK_PAGER=cat
+-gcloud --version >/dev/null || fail 'Installed Google Cloud CLI is not functional; repair it before retrying.'
+-gcloud --quiet storage --help >/dev/null || fail 'Installed Google Cloud CLI lacks the core storage command group.'
+-# The provider uses Google.Cloud.Storage.V1 directly. No optional GCP components
+-# (kubectl, emulators, App Engine, etc.) are needed by this backend.
+-echo 'Google Cloud CLI and core storage commands verified (no authentication performed).'
+-
+ backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ cd -- "$backend_dir"
+ echo 'Restoring local .NET tools...'
+diff --git a/backend/tests/tooling/test_configuration.py b/backend/tests/tooling/test_configuration.py
+index 5238fc3..d6c9c75 100644
+--- a/backend/tests/tooling/test_configuration.py
++++ b/backend/tests/tooling/test_configuration.py
+@@ -1,4 +1,8 @@
+-"""Standard-library checks; never read the development .env or credential files."""
++"""Configuration checks using synthetic temporary .env values; never read backend/.env.
++
++Run: python3 -m unittest discover -s backend/tests/tooling -v
++Compose model checks need the Docker Compose CLI, but do not contact its daemon.
++"""
+ import json
+ import os
+ from pathlib import Path
+@@ -10,58 +14,60 @@ import unittest
+ 
+ BACKEND = Path(__file__).resolve().parents[2]
+ REPO = BACKEND.parent
+-PASSWORD = 'synthetic;only "quoted" with space'
+ REQUIRED = {
+     'POSTGRES_USER': 'tooling_test',
+-    'POSTGRES_PASSWORD': PASSWORD,
++    'POSTGRES_PASSWORD': 'synthetic$only;with space',
+     'POSTGRES_DB': 'tooling_test',
+     'PGADMIN_DEFAULT_EMAIL': 'tooling@example.test',
+     'PGADMIN_DEFAULT_PASSWORD': 'synthetic_pgadmin_only',
+-}
+-APPLICATION = {
+-    'ConnectionStrings__BlacksmithDb': 'Host=db;Database=tooling_test;Username=tooling_test;Password="synthetic;only ""quoted"" with space"',
+-    'BlacksmithDeployment__Enabled': 'true',
+-    'BlacksmithDeployment__ApprovedProjects__0': 'synthetic-project-only',
+-    'BlacksmithDeployment__Token': 'synthetic-unused-token',
+-    'GOOGLE_APPLICATION_CREDENTIALS': '/nonexistent/fixture-adc.json',
++    'ConnectionStrings__BlacksmithDb': 'Host=db;Database=tooling_test;Username=tooling_test;Password="synthetic$only;with space"',
+ }
+ 
+ 
+ def clean_environment():
+     return {k: v for k, v in os.environ.items() if not k.startswith(
+-        ('COMPOSE_', 'POSTGRES_', 'PGADMIN_', 'ConnectionStrings__', 'BlacksmithDeployment__',
+-         'GOOGLE_', 'CLOUDSDK_', 'BLACKSMITH_DOCKER_NETWORK', 'SSH_AUTH_SOCK'))}
++        ('COMPOSE_', 'POSTGRES_', 'PGADMIN_', 'ConnectionStrings__',
++         'BlacksmithDeployment__', 'GOOGLE_', 'BLACKSMITH_ADC_'))}
+ 
+ 
+ class ComposeFixture:
++    """An independent config tree: production .env and Docker volumes are never used."""
+     def __init__(self):
+         self.temporary = tempfile.TemporaryDirectory(prefix='blacksmith-config-test-')
+         self.root = Path(self.temporary.name)
+         shutil.copyfile(BACKEND / 'docker-compose.yml', self.root / 'docker-compose.yml')
+-        self.values = {**REQUIRED, **APPLICATION}
++        (self.root / '.devcontainer').mkdir()
++        shutil.copyfile(BACKEND / '.devcontainer/docker-compose.cloud.yml',
++                        self.root / '.devcontainer/docker-compose.cloud.yml')
++        self.values = dict(REQUIRED)
++        # An old private cloud flag must not accidentally enable the local service.
++        self.values['BlacksmithDeployment__Enabled'] = 'true'
+         self.write_env()
+ 
+     def write_env(self):
+-        # Docker --env-file reads literal unquoted lines; do not quote as shell data.
+-        (self.root / '.env').write_text(''.join(f'{k}={v}\n' for k, v in self.values.items()))
++        # Compose single quoting preserves literal dollars and spaces, without shell execution.
++        content = ''.join(f"{key}='{value}'\n" for key, value in self.values.items())
++        (self.root / '.env').write_text(content)
+         (self.root / '.env').chmod(0o600)
+ 
+-    def command(self, *args, project=None):
++    def command(self, *args, cloud=False, project=None):
+         command = ['docker', 'compose', '--project-directory', str(self.root),
+                    '-f', str(self.root / 'docker-compose.yml')]
++        if cloud:
++            command += ['-f', str(self.root / '.devcontainer/docker-compose.cloud.yml')]
+         if project:
+             command += ['-p', project]
+-        return command + list(args)
++        return command + ['--profile', 'devcontainer', *args]
+ 
+-    def run(self, *args, project=None, timeout=20, env=None):
+-        return subprocess.run(self.command(*args, project=project), cwd=self.root,
+-                              env=clean_environment() if env is None else env,
++    def run(self, *args, cloud=False, project=None, timeout=20, env=None):
++        return subprocess.run(self.command(*args, cloud=cloud, project=project),
++                              cwd=self.root, env=env or clean_environment(),
+                               capture_output=True, text=True, timeout=timeout)
+ 
+     def model(self, **kwargs):
+         result = self.run('config', '--format', 'json', **kwargs)
+         if result.returncode:
+-            raise AssertionError('Synthetic Compose configuration failed.')
++            raise AssertionError('Synthetic Compose configuration failed to resolve.')
+         return json.loads(result.stdout)
+ 
+     def cleanup(self):
+@@ -75,138 +81,61 @@ class PreparationTests(unittest.TestCase):
+         self.root = Path(self.temp.name)
+         (self.root / 'scripts').mkdir()
+         self.script = self.root / 'scripts/install_dependencies.sh'
+-        # Relocate only OS paths in the test copy. No production test switches,
+-        # real APT writes, network access or privileged test processes are needed.
+-        source = (BACKEND / 'scripts/install_dependencies.sh').read_text()
+-        source = source.replace('/etc/apt', str(self.root / 'etc/apt'))
+-        source = source.replace('/usr/share/keyrings', str(self.root / 'keyrings'))
+-        self.script.write_text(source)
+-        self.sources = self.root / 'etc/apt/sources.list.d'
+-        self.sources.mkdir(parents=True)
++        shutil.copyfile(BACKEND / 'scripts/install_dependencies.sh', self.script)
+         self.log = self.root / 'calls.jsonl'
+-        self.env = clean_environment()
+-        self.env.update(PATH=str(self.root), CALLS=str(self.log), STUB_ROOT=str(self.root))
+-        for key in list(self.env):
+-            if key.startswith('STUB_FAIL_') or key in ('STUB_UID', 'STUB_MISSING_PREREQUISITE'):
+-                self.env.pop(key)
+-        for binary in ('dirname', 'mktemp', 'rm', 'install', 'grep'):
+-            (self.root / binary).symlink_to(shutil.which(binary))
+-        self.stub = self.root / 'stub.py'
+-        self.stub.write_text('''#!/usr/bin/python3
+-import json, os, pathlib, sys
+-name = pathlib.Path(sys.argv[0]).name
+-args = sys.argv[1:]
+-root = pathlib.Path(os.environ['STUB_ROOT'])
++        self.env = dict(os.environ, PATH=str(self.root), CALLS=str(self.log))
++        self.env.pop('FAIL_TOOL', None)
++        self.env.pop('FAIL_SOLUTION', None)
++
++    def fake_dotnet(self):
++        command = self.root / 'dotnet'
++        command.write_text('''#!/usr/bin/python3
++import json, os, sys
+ with open(os.environ['CALLS'], 'a') as f:
+-    f.write(json.dumps([name, args, os.getcwd()]) + '\\n')
+-failure = os.environ.get('STUB_FAIL_' + name.upper().replace('-', '_'))
+-if failure:
+-    sys.exit(int(failure))
+-if name == 'id':
+-    print(os.environ.get('STUB_UID', '0'))
+-elif name == 'dpkg-query':
+-    if args[-1] == os.environ.get('STUB_MISSING_PREREQUISITE'):
+-        sys.exit(1)
+-    print('install ok installed')
+-elif name in ('curl', 'gpg'):
+-    pathlib.Path(args[args.index('--output') + 1]).write_text('synthetic-public-key')
+-elif name == 'apt-get' and 'google-cloud-cli' in args:
+-    (root / 'gcloud').symlink_to(root / 'stub.py')
+-elif name == 'dotnet':
+-    key = 'STUB_FAIL_TOOL' if args == ['tool', 'restore'] else 'STUB_FAIL_SOLUTION'
+-    sys.exit(int(os.environ.get(key, '0')))
++    f.write(json.dumps([os.getcwd(), sys.argv[1:]]) + '\\n')
++if sys.argv[1:3] == ['tool', 'restore']:
++    sys.exit(int(os.environ.get('FAIL_TOOL', '0')))
++sys.exit(int(os.environ.get('FAIL_SOLUTION', '0')))
+ ''')
+-        self.stub.chmod(0o700)
+-        for binary in ('dotnet', 'id', 'dpkg-query', 'curl', 'gpg', 'apt-get'):
+-            (self.root / binary).symlink_to(self.stub)
+-
+-    def installed_gcloud(self):
+-        (self.root / 'gcloud').symlink_to(self.stub)
++        command.chmod(0o700)
++        # dirname is used by the shell script after its dependency preflight.
++        (self.root / 'dirname').symlink_to(shutil.which('dirname'))
+ 
+     def run_script(self, *args):
+         return subprocess.run(['/bin/bash', str(self.script), *args], cwd='/tmp',
+                               env=self.env, capture_output=True, text=True, timeout=10)
+ 
+-    def calls(self, binary=None):
+-        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+-        return [c for c in calls if binary is None or c[0] == binary]
++    def calls(self):
++        return [json.loads(line) for line in self.log.read_text().splitlines()]
+ 
+-    def test_help_and_invalid_arguments_do_nothing(self):
++    def test_help_needs_no_sdk_or_cloud(self):
+         self.assertEqual(self.run_script('--help').returncode, 0)
++        self.assertFalse(self.log.exists())
++
++    def test_invalid_arguments_do_not_prepare(self):
+         self.assertEqual(self.run_script('--unexpected').returncode, 2)
+-        self.assertFalse(self.calls())
++        self.assertFalse(self.log.exists())
+ 
+-    def test_missing_sdk_fails_before_apt(self):
+-        (self.root / 'dotnet').unlink()
++    def test_missing_sdk_fails_clearly(self):
+         result = self.run_script()
+         self.assertEqual(result.returncode, 1)
+         self.assertIn('.NET SDK 8 is required', result.stderr)
+-        self.assertFalse(self.calls())
+ 
+-    def test_existing_cli_is_verified_without_apt(self):
+-        self.installed_gcloud()
++    def test_restores_tools_before_solution_from_backend_directory(self):
++        self.fake_dotnet()
+         self.assertEqual(self.run_script().returncode, 0)
+-        self.assertEqual([c[1] for c in self.calls('gcloud')], [['--version'], ['--quiet', 'storage', '--help']])
+-        self.assertFalse(self.calls('apt-get'))
+-        self.assertEqual([c[1:] for c in self.calls('dotnet')],
+-                         [[['tool', 'restore'], str(self.root)], [['restore', 'BlacksmithBackend.sln'], str(self.root)]])
+-
+-    def test_installs_once_noninteractively_and_deduplicates_owned_source(self):
+-        canonical = self.sources / 'google-cloud-sdk.list'
+-        line = 'deb https://packages.cloud.google.com/apt cloud-sdk main\n'
+-        canonical.write_text(line * 2)
+-        self.assertEqual(self.run_script().returncode, 0)
+-        self.assertEqual(canonical.read_text().count('https://packages.cloud.google.com/apt'), 1)
+-        self.assertEqual(self.run_script().returncode, 0)
+-        apt = self.calls('apt-get')
+-        self.assertEqual([c[1] for c in apt], [['update'], ['install', '-y', '--no-install-recommends', 'google-cloud-cli']])
+-        self.assertEqual(len(self.calls('curl')), 1)
+-        self.assertEqual(len(self.calls('gpg')), 1)
++        self.assertEqual(self.calls(), [[str(self.root), ['tool', 'restore']],
++                                       [str(self.root), ['restore', 'BlacksmithBackend.sln']]])
+ 
+-    def test_only_missing_prerequisites_are_installed(self):
+-        self.env['STUB_MISSING_PREREQUISITE'] = 'gnupg'
+-        self.assertEqual(self.run_script().returncode, 0)
+-        packages = [c[1] for c in self.calls('apt-get') if c[1][0] == 'install']
+-        self.assertEqual(packages, [['install', '-y', '--no-install-recommends', 'gnupg'],
+-                                    ['install', '-y', '--no-install-recommends', 'google-cloud-cli']])
+-
+-    def test_nonroot_missing_cli_fails_without_installing(self):
+-        self.env['STUB_UID'] = '1000'
+-        self.assertEqual(self.run_script().returncode, 1)
+-        self.assertFalse(self.calls('apt-get'))
+-
+-    def test_operator_managed_repo_is_preserved(self):
+-        other = self.sources / 'operator.sources'
+-        other.write_text('Types: deb\nURIs: https://packages.cloud.google.com/apt\nSuites: cloud-sdk\n')
+-        before = other.read_bytes()
+-        self.assertEqual(self.run_script().returncode, 1)
+-        self.assertTrue(other.read_bytes() == before)
+-        self.assertFalse(self.calls('apt-get'))
+-
+-    def test_custom_canonical_file_is_preserved(self):
+-        canonical = self.sources / 'google-cloud-sdk.list'
+-        canonical.write_text('deb https://example.test/apt stable main\n')
+-        before = canonical.read_bytes()
+-        self.assertEqual(self.run_script().returncode, 1)
+-        self.assertTrue(canonical.read_bytes() == before)
+-
+-    def test_install_download_and_verification_failures_propagate(self):
+-        for binary, exit_code in [('curl', 22), ('gpg', 7), ('apt-get', 100), ('gcloud', 3)]:
+-            with self.subTest(binary=binary):
+-                self.env['STUB_FAIL_' + binary.upper().replace('-', '_')] = str(exit_code)
+-                if binary == 'gcloud':
+-                    self.installed_gcloud()
+-                self.assertNotEqual(self.run_script().returncode, 0)
+-                self.assertFalse(self.calls('dotnet'))
+-                self.env.pop('STUB_FAIL_' + binary.upper().replace('-', '_'))
+-
+-    def test_dotnet_failures_stop_setup(self):
+-        self.installed_gcloud()
+-        self.env['STUB_FAIL_TOOL'] = '17'
++    def test_tool_failure_stops_solution_restore(self):
++        self.fake_dotnet()
++        self.env['FAIL_TOOL'] = '17'
+         self.assertEqual(self.run_script().returncode, 17)
+-        self.assertEqual(len(self.calls('dotnet')), 1)
+-        self.env.pop('STUB_FAIL_TOOL')
+-        self.env['STUB_FAIL_SOLUTION'] = '23'
++        self.assertEqual(len(self.calls()), 1)
++
++    def test_solution_failure_propagates(self):
++        self.fake_dotnet()
++        self.env['FAIL_SOLUTION'] = '23'
+         self.assertEqual(self.run_script().returncode, 23)
+ 
+ 
+@@ -216,28 +145,30 @@ class ComposeTests(unittest.TestCase):
+         self.fixture = ComposeFixture()
+         self.addCleanup(self.fixture.cleanup)
+ 
+-    def test_only_database_services_and_historical_identity(self):
++    def test_default_bindings_and_historical_identity(self):
+         model = self.fixture.model()
+-        self.assertEqual(set(model['services']), {'db', 'pgadmin'})
+         self.assertEqual(model['name'], 'backend')
+         self.assertEqual(model['volumes']['blacksmith_pgdata']['name'], 'backend_blacksmith_pgdata')
+         self.assertEqual(model['networks']['default']['name'], 'backend_default')
+-        for name, port in [('db', '5432'), ('pgadmin', '8081')]:
+-            binding = model['services'][name]['ports'][0]
+-            self.assertEqual((binding['host_ip'], binding['published']), ('127.0.0.1', port))
+-            self.assertNotIn('profiles', model['services'][name])
+-
+-    def test_explicit_project_and_port_overrides(self):
+-        self.fixture.values.update(POSTGRES_BIND_ADDRESS='0.0.0.0', POSTGRES_PORT='15432', PGADMIN_PORT='18081')
++        for service, port in [('db', '5432'), ('pgadmin', '8081')]:
++            binding = model['services'][service]['ports'][0]
++            self.assertEqual(binding['host_ip'], '127.0.0.1')
++            self.assertEqual(binding['published'], port)
++            self.assertNotIn('container_name', model['services'][service])
++
++    def test_explicit_ports_bindings_and_project_override(self):
++        self.fixture.values.update(POSTGRES_BIND_ADDRESS='0.0.0.0', POSTGRES_PORT='15432',
++                                   PGADMIN_BIND_ADDRESS='127.0.0.2', PGADMIN_PORT='18081')
+         self.fixture.write_env()
+         model = self.fixture.model(project='blacksmith_synthetic')
+         self.assertEqual(model['volumes']['blacksmith_pgdata']['name'], 'blacksmith_synthetic_blacksmith_pgdata')
+         self.assertEqual(model['networks']['default']['name'], 'blacksmith_synthetic_default')
+-        port = model['services']['db']['ports'][0]
+-        self.assertEqual((port['host_ip'], port['published']), ('0.0.0.0', '15432'))
+-        self.assertEqual(model['services']['pgadmin']['ports'][0]['published'], '18081')
++        db = model['services']['db']['ports'][0]
++        self.assertEqual((db['host_ip'], db['published']), ('0.0.0.0', '15432'))
++        admin = model['services']['pgadmin']['ports'][0]
++        self.assertEqual((admin['host_ip'], admin['published']), ('127.0.0.2', '18081'))
+ 
+-    def test_missing_or_empty_database_settings_fail_without_values(self):
++    def test_each_missing_required_variable_fails_without_values(self):
+         for key in REQUIRED:
+             for empty in (False, True):
+                 with self.subTest(variable=key, empty=empty):
+@@ -248,66 +179,85 @@ class ComposeTests(unittest.TestCase):
+                     result = self.fixture.run('config', '--quiet')
+                     self.assertNotEqual(result.returncode, 0)
+                     self.assertIn(key, result.stderr)
+-                    self.assertNotIn(PASSWORD, result.stdout + result.stderr)
+-
+-    def test_literal_dollar_password_requires_explicit_compose_input(self):
+-        self.fixture.values['POSTGRES_PASSWORD'] = 'synthetic$literal'
+-        self.fixture.write_env()
+-        # Docker reads raw .env lines. Compose interpolates dollars in that file;
+-        # the documented host override supplies the literal value when necessary.
+-        env = clean_environment()
+-        env['COMPOSE_DISABLE_ENV_FILE'] = '1'
+-        env.update({key: self.fixture.values[key] for key in REQUIRED})
+-        password = self.fixture.model(env=env)['services']['db']['environment']['POSTGRES_PASSWORD']
+-        self.assertTrue(password == 'synthetic$$literal')  # reusable-model escaping
+-
+-    def test_bounded_healthcheck(self):
++                    for secret_key in ('POSTGRES_PASSWORD', 'PGADMIN_DEFAULT_PASSWORD', 'ConnectionStrings__BlacksmithDb'):
++                        self.assertNotIn(REQUIRED[secret_key], result.stdout + result.stderr)
++
++    def test_local_sdk_propagation_and_cloud_disabled(self):
++        sdk = self.fixture.model()['services']['sdk']
++        # `compose config` escapes dollars for a reusable model; runtime checks
++        # separately verify the literal value delivered to the application.
++        self.assertTrue(sdk['environment']['ConnectionStrings__BlacksmithDb'] ==
++                        REQUIRED['ConnectionStrings__BlacksmithDb'].replace('$', '$$'))
++        self.assertEqual(sdk['environment']['BlacksmithDeployment__Enabled'], 'false')
++        self.assertEqual(sdk['environment']['GOOGLE_APPLICATION_CREDENTIALS'], '')
++        self.assertEqual(sdk['environment']['ASPNETCORE_URLS'], 'http://0.0.0.0:5100')
++        self.assertEqual(sdk['user'], 'root')
++        self.assertEqual(sdk['working_dir'], '/workspaces/backend')
++        self.assertNotIn('ports', sdk)  # Host API access is a deliberate VS Code forward.
++        self.assertEqual(len(sdk['volumes']), 1)
++
++    def test_readiness_is_bounded_and_dependencies_require_health(self):
+         services = self.fixture.model()['services']
+         health = services['db']['healthcheck']
+-        self.assertEqual((health['interval'], health['timeout'], health['retries']), ('2s', '3s', 20))
+-        self.assertEqual(services['pgadmin']['depends_on']['db']['condition'], 'service_healthy')
++        self.assertEqual((health['interval'], health['timeout'], health['retries'], health['start_period']),
++                         ('2s', '3s', 20, '5s'))
++        self.assertIn('${POSTGRES_USER}', health['test'][1])
++        for name in ('sdk', 'pgadmin'):
++            self.assertEqual(services[name]['depends_on']['db']['condition'], 'service_healthy')
++
++    def test_cloud_requires_explicit_external_path(self):
++        result = self.fixture.run('config', '--quiet', cloud=True)
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn('BLACKSMITH_ADC_FILE', result.stderr)
++
++    def test_cloud_mount_is_read_only_and_enablement_remains_explicit(self):
++        self.fixture.values['BLACKSMITH_ADC_FILE'] = str(self.fixture.root / 'synthetic-adc.json')
++        self.fixture.values.pop('BlacksmithDeployment__Enabled')
++        self.fixture.write_env()
++        sdk = self.fixture.model(cloud=True)['services']['sdk']
++        self.assertEqual(sdk['environment']['BlacksmithDeployment__Enabled'], 'false')
++        mount = next(v for v in sdk['volumes'] if v['target'].startswith('/run/secrets/'))
++        self.assertTrue(mount['read_only'])
++        self.assertFalse(mount['bind'].get('create_host_path', False))
++        self.fixture.values['BlacksmithDeployment__Enabled'] = 'true'
++        self.fixture.write_env()
++        self.assertEqual(self.fixture.model(cloud=True)['services']['sdk']['environment']['BlacksmithDeployment__Enabled'], 'true')
+ 
+ 
+ class RepositoryContractTests(unittest.TestCase):
+-    def test_single_image_devcontainer_preserves_environment_and_frontend_contract(self):
+-        configs = list((BACKEND / '.devcontainer').rglob('devcontainer.json'))
+-        self.assertEqual(configs, [BACKEND / '.devcontainer/devcontainer.json'])
+-        self.assertEqual(list(BACKEND.rglob('*compose*.yml')), [BACKEND / 'docker-compose.yml'])
+-        config = json.loads(configs[0].read_text())
+-        self.assertEqual(config['image'], 'mcr.microsoft.com/dotnet/sdk:8.0')
+-        self.assertEqual(config['remoteUser'], 'root')
+-        self.assertEqual(config['workspaceFolder'], '/workspaces/backend')
+-        self.assertEqual(config['postCreateCommand'], 'bash scripts/install_dependencies.sh')
+-        self.assertEqual(config['shutdownAction'], 'stopContainer')
+-        self.assertEqual(config['forwardPorts'], [5100])
+-        self.assertIn('--env-file', config['runArgs'])
+-        self.assertIn('${localWorkspaceFolder}/.env', config['runArgs'])
+-        self.assertIn('--network=${localEnv:BLACKSMITH_DOCKER_NETWORK:backend_default}', config['runArgs'])
+-        self.assertEqual(config['containerEnv'], {'ASPNETCORE_URLS': 'http://0.0.0.0:5100'})
+-        self.assertNotIn('mounts', config)  # ADC is not a startup prerequisite.
+-        self.assertNotIn('dockerComposeFile', config)
++    def test_devcontainer_configs_share_preparation_and_user_contract(self):
++        local = json.loads((BACKEND / '.devcontainer/devcontainer.json').read_text())
++        cloud = json.loads((BACKEND / '.devcontainer/cloud/devcontainer.json').read_text())
++        for relative, config in [('.devcontainer', local), ('.devcontainer/cloud', cloud)]:
++            self.assertEqual(config['remoteUser'], 'root')
++            self.assertEqual(config['service'], 'sdk')
++            self.assertEqual(config['workspaceFolder'], '/workspaces/backend')
++            self.assertEqual(config['postCreateCommand'], 'bash scripts/install_dependencies.sh')
++            self.assertEqual(config['shutdownAction'], 'none')
++            self.assertEqual(config['forwardPorts'], [5100])
++            self.assertEqual(config['customizations']['vscode']['settings']['remote.localPortHost'], 'localhost')
++            for path in config['dockerComposeFile']:
++                self.assertTrue((BACKEND / relative / path).resolve().is_file())
++        self.assertEqual(len(local['dockerComposeFile']), 1)
++        self.assertEqual(len(cloud['dockerComposeFile']), 2)
++        # Keep the untouched frontend fixture's root cache expectation visible.
+         fixture = (REPO / 'frontend/scripts/fixtures/start-design-test-backend.py').read_text()
+         self.assertIn("'--source', '/root/.nuget/packages'", fixture)
+ 
+     def test_http_profiles_and_existing_ping_endpoint(self):
+         settings = json.loads((BACKEND / 'src/CloudServices.Api/Properties/launchSettings.json').read_text(encoding='utf-8-sig'))
+-        self.assertEqual(settings['profiles']['http']['applicationUrl'], 'http://localhost:5100')
+-        self.assertEqual(settings['profiles']['https']['applicationUrl'], 'https://localhost:7147;http://localhost:5100')
++        profiles = settings['profiles']
++        self.assertEqual(profiles['http']['applicationUrl'], 'http://localhost:5100')
++        self.assertEqual(profiles['https']['applicationUrl'], 'https://localhost:7147;http://localhost:5100')
+         self.assertEqual(settings['iisSettings']['iisExpress']['applicationUrl'], 'http://localhost:5100')
++        self.assertEqual(settings['iisSettings']['iisExpress']['sslPort'], 44342)
+         request = (BACKEND / 'src/CloudServices.Api/CloudServices.Api.http').read_text()
++        self.assertIn('http://localhost:5100', request)
+         self.assertIn('/cloud_services/ping', request)
+         self.assertNotIn('weatherforecast', request)
+-
+-    def test_existing_helpers_keep_service_workspace_and_database_contracts(self):
+-        migration = BACKEND / 'scripts/migrations.sh'
+-        for name in ('migrations.sh', 'test-postgresql.sh', 'install_dependencies.sh'):
+-            subprocess.run(['bash', '-n', str(BACKEND / 'scripts' / name)], check=True)
+-        for option in ('--help', '--dry-run'):
+-            result = subprocess.run(['bash', str(migration), option], cwd=BACKEND, capture_output=True, text=True)
+-            self.assertEqual(result.returncode, 0)
+-        source = migration.read_text()
+-        for contract in ('COMPOSE_SERVICE:-db', 'DOTNET_WORKDIR:-/workspaces/backend', 'ORIGINAL_DB="blacksmith_db"'):
+-            self.assertIn(contract, source)
++        controller = (BACKEND / 'src/CloudServices.Api/Controllers/CloudController.cs').read_text()
++        self.assertIn('[Route("cloud_services")]', controller)
++        self.assertIn('[HttpGet("ping")]', controller)
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/backend/tests/tooling/test_configuration_runtime.py b/backend/tests/tooling/test_configuration_runtime.py
+index 476eaa1..241b9d0 100644
+--- a/backend/tests/tooling/test_configuration_runtime.py
++++ b/backend/tests/tooling/test_configuration_runtime.py
+@@ -1,4 +1,9 @@
+-"""Opt-in real Dev Containers CLI + isolated Compose validation, without cloud calls."""
++"""Opt-in Docker checks. Always use generated projects, synthetic secrets and new volumes.
++
++BLACKSMITH_TOOLING_DOCKER_TESTS=1 enables these tests. Optionally provide a COPY of
++the NuGet package cache via BLACKSMITH_TOOLING_NUGET_CACHE for offline validation.
++No existing application database, container, .env or ADC file is used.
++"""
+ import json
+ import os
+ from pathlib import Path
+@@ -9,207 +14,201 @@ import unittest
+ import uuid
+ import xml.etree.ElementTree as ET
+ 
+-from test_configuration import APPLICATION, BACKEND, REPO, ComposeFixture, clean_environment
+-
+-
+-def devcontainer_command():
+-    explicit = os.environ.get('BLACKSMITH_DEVCONTAINER_CLI')
+-    if explicit:
+-        return ['node', explicit] if explicit.endswith('.js') else [explicit]
+-    executable = shutil.which('devcontainer')
+-    if executable:
+-        return [executable]
+-    candidates = sorted((Path.home() / '.vscode/extensions').glob(
+-        'ms-vscode-remote.remote-containers-*/dist/spec-node/devContainersSpecCLI.js'))
+-    return ['node', str(candidates[-1])] if candidates and shutil.which('node') else None
++from test_configuration import BACKEND, REPO, ComposeFixture, REQUIRED, clean_environment
+ 
+ 
+ @unittest.skipUnless(os.environ.get('BLACKSMITH_TOOLING_DOCKER_TESTS') == '1',
+-                     'Opt-in isolated Docker/Dev Containers validation is disabled')
++                     'Opt-in isolated Docker validation is disabled')
+ class RuntimeTests(unittest.TestCase):
+     @classmethod
+     def setUpClass(cls):
+-        cls.cli = devcontainer_command()
+-        if not cls.cli:
+-            raise unittest.SkipTest('Dev Containers CLI unavailable; provide BLACKSMITH_DEVCONTAINER_CLI.')
+         cls.fixture = ComposeFixture()
+         cls.addClassCleanup(cls.fixture.cleanup)
+         cls.project = 'blacksmith_issue85_' + uuid.uuid4().hex
+-        cls.results = Path(os.environ.get('BLACKSMITH_TOOLING_RESULTS', cls.fixture.root / 'results')).resolve()
++        cls.results = Path(os.environ.get('BLACKSMITH_TOOLING_RESULTS',
++                                          cls.fixture.root / 'results')).resolve()
+         cls.results.mkdir(parents=True, exist_ok=True)
+-        cls.fixture.values.update(POSTGRES_PORT='0', PGADMIN_PORT='0', NuGetAudit='false')
++        # Random host ports avoid interfering with any existing developer services.
++        cls.fixture.values.update(POSTGRES_PORT='0', PGADMIN_PORT='0')
+         cls.fixture.write_env()
+-        cls.environment = clean_environment()
+-        cls.environment['BLACKSMITH_DOCKER_NETWORK'] = cls.project + '_default'
+         model = cls.fixture.model(project=cls.project)
+         if model['volumes']['blacksmith_pgdata']['name'] != cls.project + '_blacksmith_pgdata':
+-            raise AssertionError('Refusing a non-isolated PostgreSQL volume.')
+-        cls.addClassCleanup(cls.cleanup_services)
+-        # Copy only tracked .NET inputs and the current setup/configuration. No
+-        # private .env, existing binaries, ADC or repository metadata are copied.
+-        tracked = subprocess.run(['git', 'ls-files', '-z', 'backend/src', 'backend/tests'],
+-                                 cwd=REPO, capture_output=True, text=True, check=True)
+-        for name in tracked.stdout.split('\0'):
+-            if name and Path(name).suffix in {'.cs', '.csproj', '.json'}:
+-                source = REPO / name
+-                target = cls.fixture.root / source.relative_to(BACKEND)
+-                target.parent.mkdir(parents=True, exist_ok=True)
+-                shutil.copyfile(source, target)
+-        for name in ('BlacksmithBackend.sln', '.config/dotnet-tools.json', 'scripts/install_dependencies.sh',
+-                     '.devcontainer/devcontainer.json'):
+-            target = cls.fixture.root / name
+-            target.parent.mkdir(parents=True, exist_ok=True)
+-            shutil.copyfile(BACKEND / name, target)
+-        cls.require(cls.fixture.run('up', '-d', '--wait', '--wait-timeout', '60', 'db', 'pgadmin',
+-                                    project=cls.project, timeout=100), 'Isolated DB services did not become ready.')
+-        # Start the actual single image-based devcontainer. Delay lifecycle hooks
+-        # only to preload a copied offline package cache, then run the real hook.
+-        result = cls.run_cli('up', '--skip-post-create')
+-        cls.require(result, 'Actual Dev Containers CLI startup failed.')
+-        cls.sdk = json.loads(result.stdout.splitlines()[-1])['containerId']
+-        cache = os.environ.get('BLACKSMITH_TOOLING_NUGET_CACHE')
+-        if cache:
+-            cls.require(cls.exec_sdk('mkdir', '-p', '/root/.nuget/packages'), 'Cannot create isolated cache.')
+-            cls.require(subprocess.run(['docker', 'cp', str(Path(cache).resolve()) + '/.',
+-                                         cls.sdk + ':/root/.nuget/packages'], capture_output=True,
+-                                        text=True, timeout=120), 'Cannot copy package cache.')
+-            (cls.fixture.root / 'NuGet.Config').write_text('''<?xml version="1.0" encoding="utf-8"?>
+-<configuration><packageSources><clear/><add key="offline" value="/root/.nuget/packages"/></packageSources></configuration>
+-''')
+-        result = cls.run_cli('run-user-commands', timeout=900)
+-        (cls.results / 'post-create.log').write_text(result.stdout + result.stderr)
+-        cls.require(result, 'Actual post-create dependency preparation failed.')
+-
+-    @classmethod
+-    def run_cli(cls, command, *args, timeout=120):
+-        return subprocess.run([*cls.cli, command, '--workspace-folder', str(cls.fixture.root),
+-                               '--user-data-folder', str(cls.fixture.root / 'devcontainer-data'),
+-                               '--default-user-env-probe', 'none', *args],
+-                              cwd=cls.fixture.root, env=cls.environment,
+-                              capture_output=True, text=True, timeout=timeout)
++            raise AssertionError('Refusing to use a non-isolated Docker volume.')
++        cls.addClassCleanup(cls.stop_project)
++        cls.require(cls.fixture.run('up', '-d', '--wait', '--wait-timeout', '60',
++                                    'db', 'pgadmin', 'sdk', project=cls.project, timeout=100),
++                    'Isolated services did not become ready.')
+ 
+     @classmethod
+     def require(cls, result, message):
+         if result.returncode:
++            # Outputs only describe synthetic services, but keep resolved values private.
+             (cls.results / 'last-failure.log').write_text(result.stdout + result.stderr)
+-            raise AssertionError(message + ' Inspect private synthetic validation logs.')
++            raise AssertionError(message + ' Inspect the private test results directory.')
+         return result
+ 
+     @classmethod
+-    def exec_sdk(cls, *args, timeout=30):
+-        return subprocess.run(['docker', 'exec', '-w', '/workspaces/backend', cls.sdk, *args],
+-                              capture_output=True, text=True, timeout=timeout)
+-
+-    @classmethod
+-    def cleanup_services(cls):
++    def stop_project(cls):
+         try:
+-            # Match only the randomly generated workspace label, even if CLI up
+-            # partially failed before returning its container ID.
+-            lookup = subprocess.run(['docker', 'ps', '-a', '-q', '--filter',
+-                                      'label=devcontainer.local_folder=' + str(cls.fixture.root)],
+-                                     capture_output=True, text=True, timeout=20)
+-            for identifier in lookup.stdout.split():
+-                ownership = subprocess.run(['docker', 'exec', identifier, 'chown', '-R',
+-                                            f'{os.getuid()}:{os.getgid()}', '/workspaces/backend'],
+-                                           capture_output=True, text=True, timeout=30)
+-                removal = subprocess.run(['docker', 'rm', '-f', identifier],
+-                                         capture_output=True, text=True, timeout=30)
+-                cls.require(removal, 'Cannot remove generated SDK container.')
+-                cls.require(ownership, 'Cannot return temporary snapshot ownership.')
++            identifier = cls.fixture.run('ps', '-q', 'sdk', project=cls.project).stdout.strip()
++            if identifier:
++                # The SDK deliberately stays root for frontend cache compatibility.
++                # Return only this generated bind tree to the host user before removal.
++                cls.require(cls.fixture.run('exec', '-T', 'sdk', 'chown', '-R',
++                                             f'{os.getuid()}:{os.getgid()}', '/workspaces/backend',
++                                             project=cls.project, timeout=30),
++                            'Cannot restore ownership of the temporary snapshot.')
+         finally:
+-            cls.require(cls.fixture.run('down', '--volumes', '--remove-orphans',
+-                                        project=cls.project, timeout=60), 'Cannot clean generated DB project.')
++            result = cls.fixture.run('down', '--volumes', '--remove-orphans',
++                                     project=cls.project, timeout=60)
++            if result.returncode:
++                raise AssertionError('Could not clean up the generated test project: ' + cls.project)
+ 
+-    def test_developer_environment_is_preserved_without_adc_mount(self):
+-        result = self.require(self.exec_sdk('env', '-0'), 'Cannot inspect synthetic SDK environment.')
++    def exec_sdk(self, *args, timeout=20):
++        return self.fixture.run('exec', '-T', 'sdk', *args, project=self.project, timeout=timeout)
++
++    def test_actual_environment_and_local_cloud_boundary(self):
++        # Inspect in memory only; never print the environment array.
++        result = self.require(self.exec_sdk('sh', '-c', 'env -0'), 'Cannot inspect test SDK environment.')
+         environment = dict(item.split('=', 1) for item in result.stdout.split('\0') if item)
+-        for key, value in APPLICATION.items():
+-            self.assertTrue(environment[key] == value, 'Developer configuration was overridden: ' + key)
++        self.assertTrue(environment['ConnectionStrings__BlacksmithDb'] == REQUIRED['ConnectionStrings__BlacksmithDb'])
++        self.assertEqual(environment['BlacksmithDeployment__Enabled'], 'false')
++        self.assertEqual(environment['GOOGLE_APPLICATION_CREDENTIALS'], '')
+         self.assertEqual(environment['ASPNETCORE_URLS'], 'http://0.0.0.0:5100')
+         self.require(self.exec_sdk('sh', '-c',
+-                                  'test "$(id -u)" = 0 && test ! -e /run/secrets/blacksmith/gcp-service-account.json && test -d /root/.nuget/packages'),
+-                     'Root/cache/credential-free startup contract changed.')
+-
+-    def test_dependency_installation_is_repeat_safe(self):
+-        files = ['/var/log/apt/history.log', '/etc/apt/sources.list.d/google-cloud-sdk.list',
+-                 '/usr/share/keyrings/cloud.google.gpg']
+-        before = self.require(self.exec_sdk('stat', '-c', '%Y:%s', *files), 'Cannot inspect APT setup metadata.').stdout
+-        result = self.exec_sdk('bash', 'scripts/install_dependencies.sh', timeout=240)
+-        (self.results / 'repeat-install.log').write_text(result.stdout + result.stderr)
+-        self.require(result, 'Repeated setup failed.')
+-        after = self.require(self.exec_sdk('stat', '-c', '%Y:%s', *files), 'Cannot inspect repeated APT metadata.').stdout
+-        self.assertTrue(before == after, 'Repeated setup changed APT or its source/key.')
+-        count = self.require(self.exec_sdk('grep', '-c', '^deb .*packages.cloud.google.com/apt', files[1]),
+-                             'Cannot inspect managed repository count.').stdout.strip()
+-        self.assertEqual(count, '1')
+-        self.require(self.exec_sdk('gcloud', '--version'), 'Installed CLI is not functional.')
++                                  '! command -v gcloud >/dev/null && test ! -e /run/secrets/blacksmith/gcp-service-account.json && test "$(id -u)" = 0'),
++                     'Default SDK unexpectedly depends on cloud credentials or changed users.')
+ 
+-    def test_database_ports_are_loopback_and_sdk_has_no_host_publishing(self):
+-        for service in ('db', 'pgadmin'):
++    def test_actual_loopback_bindings_and_no_published_api(self):
++        for service in ('db', 'pgadmin', 'sdk'):
+             identifier = self.require(self.fixture.run('ps', '-q', service, project=self.project),
+-                                      'Cannot locate isolated database service.').stdout.strip()
+-            result = subprocess.run(['docker', 'inspect', '--format', '{{json .NetworkSettings.Ports}}', identifier],
++                                      'Cannot locate isolated service.').stdout.strip()
++            result = subprocess.run(['docker', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', identifier],
++                                    capture_output=True, text=True, timeout=15)
++            bindings = json.loads(self.require(result, 'Cannot inspect synthetic port bindings.').stdout)
++            if service == 'sdk':
++                self.assertFalse(bindings)
++            else:
++                self.assertTrue(bindings)
++                self.assertTrue(all(binding['HostIp'] == '127.0.0.1'
++                                    for group in bindings.values() for binding in group))
++
++    def test_cloud_mount_and_missing_file_behavior(self):
++        adc = self.fixture.root / 'synthetic-not-an-adc.json'
++        adc.write_text('{}')  # Invalid fixture, never an actual credential.
++        self.fixture.values.update(BLACKSMITH_ADC_FILE=str(adc), BlacksmithDeployment__Enabled='false')
++        self.fixture.write_env()
++        cloud_name = self.project + '_cloud_probe'
++        try:
++            self.require(self.fixture.run('run', '-d', '--no-deps', '--name', cloud_name,
++                                          'sdk', 'sleep', 'infinity', cloud=True,
++                                          project=self.project, timeout=30), 'Cannot create synthetic cloud probe.')
++            result = subprocess.run(['docker', 'inspect', '--format', '{{json .Mounts}}', cloud_name],
++                                    capture_output=True, text=True, timeout=15)
++            mounts = json.loads(self.require(result, 'Cannot inspect synthetic cloud mount.').stdout)
++            mount = next(m for m in mounts if m['Destination'].startswith('/run/secrets/'))
++            self.assertFalse(mount['RW'])
++            result = subprocess.run(['docker', 'exec', cloud_name, 'sh', '-c',
++                                     'test "$BlacksmithDeployment__Enabled" = false && test "$GOOGLE_APPLICATION_CREDENTIALS" = /run/secrets/blacksmith/gcp-service-account.json'],
++                                    capture_output=True, text=True, timeout=15)
++            self.require(result, 'Cloud opt-in enabled deployment unexpectedly.')
++        finally:
++            subprocess.run(['docker', 'rm', '-f', cloud_name], capture_output=True, timeout=30)
++        missing = self.fixture.root / 'missing-adc.json'
++        self.fixture.values['BLACKSMITH_ADC_FILE'] = str(missing)
++        self.fixture.write_env()
++        result = self.fixture.run('run', '--rm', '--no-deps', 'sdk', 'true',
++                                   cloud=True, project=self.project, timeout=30)
++        self.assertNotEqual(result.returncode, 0)
++        self.assertFalse(missing.exists())
++        self.fixture.values.pop('BLACKSMITH_ADC_FILE')
++        self.fixture.values['BlacksmithDeployment__Enabled'] = 'true'
++        self.fixture.write_env()
++
++    def test_unhealthy_database_fails_within_wait_bound(self):
++        project = self.project + '_unhealthy'
++        override = self.fixture.root / 'unhealthy.json'
++        override.write_text(json.dumps({'services': {'db': {'healthcheck': {
++            'test': ['CMD', 'false'], 'interval': '1s', 'timeout': '1s',
++            'retries': 2, 'start_period': '0s'}}}}))
++        command = self.fixture.command(project=project)
++        command += ['-f', str(override)]
++        started = time.monotonic()
++        try:
++            result = subprocess.run([*command, 'up', '-d', '--wait', '--wait-timeout', '5', 'sdk'],
++                                    cwd=self.fixture.root, env=clean_environment(),
++                                    capture_output=True, text=True, timeout=20)
++            self.assertNotEqual(result.returncode, 0)
++            self.assertLess(time.monotonic() - started, 20)
++            self.assertIn('unhealthy', result.stderr.lower())
++            identifier = self.require(self.fixture.run('ps', '-a', '-q', 'db', project=project),
++                                      'Cannot locate unhealthy test database.').stdout.strip()
++            health = subprocess.run(['docker', 'inspect', '--format', '{{.State.Health.Status}}', identifier],
+                                     capture_output=True, text=True, timeout=15)
+-            bindings = json.loads(self.require(result, 'Cannot inspect isolated bindings.').stdout)
+-            self.assertTrue(all(b['HostIp'] == '127.0.0.1' for group in bindings.values() if group for b in group))
+-        result = subprocess.run(['docker', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', self.sdk],
+-                                capture_output=True, text=True, timeout=15)
+-        self.assertFalse(json.loads(self.require(result, 'Cannot inspect SDK host publishing.').stdout))
++            self.assertEqual(self.require(health, 'Cannot inspect synthetic DB health.').stdout.strip(), 'unhealthy')
++        finally:
++            cleanup = subprocess.run([*command, 'down', '--volumes', '--remove-orphans'],
++                                      cwd=self.fixture.root, env=clean_environment(),
++                                      capture_output=True, text=True, timeout=60)
++            self.require(cleanup, 'Cannot clean up generated unhealthy project.')
+ 
+-    def test_release_build_noncloud_suites_and_actual_api_connectivity(self):
+-        for label, args in [
++    def test_restore_build_noncloud_suites_and_api_database_ping(self):
++        # Copy only tracked .NET inputs, never caches, private config or old binaries.
++        tracked = subprocess.run(['git', 'ls-files', '-z', 'backend/src', 'backend/tests'],
++                                 cwd=REPO, capture_output=True, text=True, check=True)
++        for name in tracked.stdout.split('\0'):
++            if name and Path(name).suffix in {'.cs', '.csproj', '.json'}:
++                source = REPO / name
++                target = self.fixture.root / source.relative_to(BACKEND)
++                target.parent.mkdir(parents=True, exist_ok=True)
++                shutil.copyfile(source, target)
++        for name in ('BlacksmithBackend.sln', '.config/dotnet-tools.json', 'scripts/install_dependencies.sh'):
++            target = self.fixture.root / name
++            target.parent.mkdir(parents=True, exist_ok=True)
++            shutil.copyfile(BACKEND / name, target)
++        cache = os.environ.get('BLACKSMITH_TOOLING_NUGET_CACHE')
++        if cache:
++            # Copy a supplied package cache INTO the fresh SDK, never mount it writable.
++            identifier = self.require(self.fixture.run('ps', '-q', 'sdk', project=self.project),
++                                      'Cannot locate isolated SDK.').stdout.strip()
++            self.require(self.exec_sdk('mkdir', '-p', '/root/.nuget/packages'), 'Cannot create test cache.')
++            self.require(subprocess.run(['docker', 'cp', str(Path(cache).resolve()) + '/.',
++                                         identifier + ':/root/.nuget/packages'], capture_output=True,
++                                        text=True, timeout=120), 'Cannot copy offline test cache.')
++            (self.fixture.root / 'NuGet.Config').write_text('''<?xml version="1.0" encoding="utf-8"?>
++<configuration><packageSources><clear/><add key="offline" value="/root/.nuget/packages"/></packageSources></configuration>
++''')
++        for label, arguments in [
++            ('restore', ['bash', 'scripts/install_dependencies.sh']),
+             ('build', ['dotnet', 'build', 'BlacksmithBackend.sln', '--configuration', 'Release', '--no-restore', '--nologo']),
+             ('tests', ['dotnet', 'test', 'BlacksmithBackend.sln', '--configuration', 'Release', '--no-build',
+                        '--no-restore', '--logger', 'trx', '--results-directory', '/workspaces/backend/test-results']),
+         ]:
+-            result = self.exec_sdk('env', 'BLACKSMITH_TEST_POSTGRES=', *args, timeout=240)
++            result = self.exec_sdk('env', 'BLACKSMITH_TEST_POSTGRES=', 'NuGetAudit=false', *arguments, timeout=240)
+             (self.results / (label + '.log')).write_text(result.stdout + result.stderr)
+             self.require(result, 'Isolated .NET ' + label + ' failed.')
+         counts = {}
+         ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
+         for trx in (self.fixture.root / 'test-results').glob('*.trx'):
+             root = ET.parse(trx).getroot()
+-            counts[trx.name] = {k: int(v) for k, v in root.find('t:ResultSummary/t:Counters', ns).attrib.items()}
++            counters = root.find('t:ResultSummary/t:Counters', ns).attrib
++            counts[trx.name] = {k: int(v) for k, v in counters.items()}
+         self.assertEqual(len(counts), 3)
+         self.assertTrue(all(v['failed'] == 0 for v in counts.values()))
+         (self.results / 'test-counts.json').write_text(json.dumps(counts, indent=2))
+-        result = subprocess.run(['docker', 'exec', '-d', '-w', '/workspaces/backend', self.sdk,
+-                                 'sh', '-c', 'ASPNETCORE_ENVIRONMENT=Development exec dotnet src/CloudServices.Api/bin/Release/net8.0/CloudServices.Api.dll > /tmp/issue85-api.log 2>&1'],
+-                                capture_output=True, text=True, timeout=20)
+-        self.require(result, 'Cannot launch isolated API.')
+-        for _ in range(30):
++        # No migrations: /db/ping only queries the time in the new empty DB.
++        self.require(self.fixture.run('exec', '-T', '-d', 'sdk', 'sh', '-c',
++                                      'exec dotnet src/CloudServices.Api/bin/Release/net8.0/CloudServices.Api.dll > /tmp/issue85-api.log 2>&1',
++                                      project=self.project), 'Cannot launch isolated API.')
++        for attempt in range(30):
+             ping = self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/cloud_services/ping')
+             if ping.returncode == 0:
+                 break
+             time.sleep(0.5)
+-        self.require(ping, 'API did not start on port 5100.')
+-        result = self.require(self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/db/ping'),
+-                              'Application connection did not reach disposable PostgreSQL.')
+-        self.assertEqual(json.loads(result.stdout)['status'], 'ok')
+-
+-    def test_unhealthy_database_startup_fails_within_bound(self):
+-        project = self.project + '_unhealthy'
+-        # Generated failure injection is test-only, not another development Compose file.
+-        override = self.fixture.root / 'unhealthy.json'
+-        override.write_text(json.dumps({'services': {'db': {'healthcheck': {
+-            'test': ['CMD', 'false'], 'interval': '1s', 'timeout': '1s', 'retries': 2, 'start_period': '0s'}}}}))
+-        command = self.fixture.command(project=project) + ['-f', str(override)]
+-        started = time.monotonic()
+-        try:
+-            result = subprocess.run([*command, 'up', '-d', '--wait', '--wait-timeout', '5', 'db', 'pgadmin'],
+-                                    cwd=self.fixture.root, env=clean_environment(),
+-                                    capture_output=True, text=True, timeout=20)
+-            self.assertNotEqual(result.returncode, 0)
+-            self.assertLess(time.monotonic() - started, 20)
+-            identifier = self.require(self.fixture.run('ps', '-a', '-q', 'db', project=project),
+-                                      'Cannot locate unhealthy DB.').stdout.strip()
+-            health = subprocess.run(['docker', 'inspect', '--format', '{{.State.Health.Status}}', identifier],
+-                                    capture_output=True, text=True, timeout=15)
+-            self.assertEqual(self.require(health, 'Cannot inspect test DB health.').stdout.strip(), 'unhealthy')
+-        finally:
+-            cleanup = subprocess.run([*command, 'down', '--volumes', '--remove-orphans'],
+-                                      cwd=self.fixture.root, env=clean_environment(), capture_output=True, text=True, timeout=60)
+-            self.require(cleanup, 'Cannot clean generated unhealthy project.')
++        self.require(ping, 'Isolated API did not listen on 5100.')
++        response = self.require(self.exec_sdk('curl', '--fail', '--silent', 'http://127.0.0.1:5100/db/ping'),
++                                'Application connection did not reach the isolated DB.')
++        self.assertEqual(json.loads(response.stdout)['status'], 'ok')
+ 
+ 
+ if __name__ == '__main__':

@@ -6,7 +6,7 @@ using Blacksmith.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-var configured = Environment.GetEnvironmentVariable("ConnectionStrings__BlacksmithDb")
+var configured = Environment.GetEnvironmentVariable("BLACKSMITH_DB_CONNECTION_STRING")
     ?? throw new InvalidOperationException("The backend Dev Container must provide its existing database configuration.");
 var admin = new NpgsqlConnectionStringBuilder(configured) { Database = "postgres", Pooling = false };
 var directory = Path.GetFullPath(args[0]);
@@ -85,7 +85,7 @@ try
         await db.Database.MigrateAsync(); // Existing migrations, exclusively in this new database.
     var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, WorkingDirectory = directory };
     start.ArgumentList.Add(Path.Combine(directory, "src/CloudServices.Api/bin/Release/net8.0/CloudServices.Api.dll"));
-    start.Environment["ConnectionStrings__BlacksmithDb"] = test.ConnectionString;
+    start.Environment["BLACKSMITH_DB_CONNECTION_STRING"] = test.ConnectionString;
     start.Environment["ASPNETCORE_URLS"] = $"http://0.0.0.0:{port}";
     start.Environment["ASPNETCORE_ENVIRONMENT"] = "Production";
     // The Design controller must work without usable GCP credentials.

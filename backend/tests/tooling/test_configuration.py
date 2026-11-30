@@ -19,18 +19,18 @@ REQUIRED = {
     'PGADMIN_DEFAULT_PASSWORD': 'synthetic_pgadmin_only',
 }
 APPLICATION = {
-    'ConnectionStrings__BlacksmithDb': 'Host=db;Database=tooling_test;Username=tooling_test;Password="synthetic;only ""quoted"" with space"',
-    'BlacksmithDeployment__Enabled': 'true',
-    'BlacksmithDeployment__ApprovedProjects__0': 'synthetic-project-only',
-    'BlacksmithDeployment__Token': 'synthetic-unused-token',
-    'GOOGLE_APPLICATION_CREDENTIALS': '/nonexistent/fixture-adc.json',
+    'BLACKSMITH_DB_CONNECTION_STRING': 'Host=db;Database=tooling_test;Username=tooling_test;Password="synthetic;only ""quoted"" with space"',
+    'BLACKSMITH_DEPLOYMENT_ENABLED': 'true',
+    'BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0': 'synthetic-project-only',
+    'BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_1': 'second-synthetic-project',
+    'GOOGLE_APPLICATION_CREDENTIALS': '/run/secrets/blacksmith/gcp-service-account.json',
 }
 
 
 def clean_environment():
-    return {k: v for k, v in os.environ.items() if not k.startswith(
-        ('COMPOSE_', 'POSTGRES_', 'PGADMIN_', 'ConnectionStrings__', 'BlacksmithDeployment__',
-         'GOOGLE_', 'CLOUDSDK_', 'BLACKSMITH_DOCKER_NETWORK', 'SSH_AUTH_SOCK'))}
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith(
+        ('COMPOSE_', 'POSTGRES_', 'PGADMIN_', 'CONNECTIONSTRINGS', 'BLACKSMITH',
+         'GOOGLE_', 'CLOUDSDK_', 'SSH_AUTH_SOCK'))}
 
 
 class ComposeFixture:
@@ -38,7 +38,7 @@ class ComposeFixture:
         self.temporary = tempfile.TemporaryDirectory(prefix='blacksmith-config-test-')
         self.root = Path(self.temporary.name)
         shutil.copyfile(BACKEND / 'docker-compose.yml', self.root / 'docker-compose.yml')
-        self.values = {**REQUIRED, **APPLICATION}
+        self.values = {**REQUIRED, **APPLICATION, 'ASPNETCORE_URLS': 'http://0.0.0.0:5100'}
         self.write_env()
 
     def write_env(self):
@@ -283,8 +283,8 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn('--env-file', config['runArgs'])
         self.assertIn('${localWorkspaceFolder}/.env', config['runArgs'])
         self.assertIn('--network=${localEnv:BLACKSMITH_DOCKER_NETWORK:backend_default}', config['runArgs'])
-        self.assertEqual(config['containerEnv'], {'ASPNETCORE_URLS': 'http://0.0.0.0:5100'})
-        self.assertNotIn('mounts', config)  # ADC is not a startup prerequisite.
+        self.assertNotIn('containerEnv', config)
+        self.assertEqual(config['mounts'], ['type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly'])
         self.assertNotIn('dockerComposeFile', config)
         fixture = (REPO / 'frontend/scripts/fixtures/start-design-test-backend.py').read_text()
         self.assertIn("'--source', '/root/.nuget/packages'", fixture)

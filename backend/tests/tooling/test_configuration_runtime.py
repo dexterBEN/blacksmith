@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 import uuid
@@ -34,6 +35,11 @@ class RuntimeTests(unittest.TestCase):
             raise unittest.SkipTest('Dev Containers CLI unavailable; provide BLACKSMITH_DEVCONTAINER_CLI.')
         cls.fixture = ComposeFixture()
         cls.addClassCleanup(cls.fixture.cleanup)
+        cls.credentials = tempfile.TemporaryDirectory(prefix='blacksmith-adc-fixture-')
+        cls.addClassCleanup(cls.credentials.cleanup)
+        cls.credential_file = Path(cls.credentials.name) / 'gcp-service-account.json'
+        cls.credential_file.write_text('{}')  # Invalid synthetic data; never real ADC.
+        cls.credential_file.chmod(0o600)
         cls.project = 'blacksmith_issue85_' + uuid.uuid4().hex
         cls.results = Path(os.environ.get('BLACKSMITH_TOOLING_RESULTS', cls.fixture.root / 'results')).resolve()
         cls.results.mkdir(parents=True, exist_ok=True)
@@ -45,9 +51,9 @@ class RuntimeTests(unittest.TestCase):
         if model['volumes']['blacksmith_pgdata']['name'] != cls.project + '_blacksmith_pgdata':
             raise AssertionError('Refusing a non-isolated PostgreSQL volume.')
         cls.addClassCleanup(cls.cleanup_services)
-        # Copy only tracked .NET inputs and the current setup/configuration. No
+        # Copy tracked/current untracked .NET inputs and setup/configuration. No
         # private .env, existing binaries, ADC or repository metadata are copied.
-        tracked = subprocess.run(['git', 'ls-files', '-z', 'backend/src', 'backend/tests'],
+        tracked = subprocess.run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', 'backend/src', 'backend/tests'],
                                  cwd=REPO, capture_output=True, text=True, check=True)
         for name in tracked.stdout.split('\0'):
             if name and Path(name).suffix in {'.cs', '.csproj', '.json'}:
@@ -60,6 +66,13 @@ class RuntimeTests(unittest.TestCase):
             target = cls.fixture.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(BACKEND / name, target)
+        # Keep real host credentials out of validation. Only the test copy's bind
+        # source changes; its target/read-only settings and SDK workflow stay intact.
+        config_path = cls.fixture.root / '.devcontainer/devcontainer.json'
+        config = json.loads(config_path.read_text())
+        config['mounts'] = [entry.replace('${localEnv:HOME}/.config/blacksmith/gcp-service-account.json',
+                                          str(cls.credential_file)) for entry in config['mounts']]
+        config_path.write_text(json.dumps(config))
         cls.require(cls.fixture.run('up', '-d', '--wait', '--wait-timeout', '60', 'db', 'pgadmin',
                                     project=cls.project, timeout=100), 'Isolated DB services did not become ready.')
         # Start the actual single image-based devcontainer. Delay lifecycle hooks
@@ -117,18 +130,38 @@ class RuntimeTests(unittest.TestCase):
                 cls.require(removal, 'Cannot remove generated SDK container.')
                 cls.require(ownership, 'Cannot return temporary snapshot ownership.')
         finally:
-            cls.require(cls.fixture.run('down', '--volumes', '--remove-orphans',
-                                        project=cls.project, timeout=60), 'Cannot clean generated DB project.')
+            cls.cleanup_database_project(cls.project)
 
-    def test_developer_environment_is_preserved_without_adc_mount(self):
+    @classmethod
+    def cleanup_database_project(cls, project):
+        if not project.startswith(cls.project):
+            raise AssertionError('Refusing to clean a project outside the generated test namespace.')
+        cls.require(cls.fixture.run('down', '--remove-orphans', project=project, timeout=60),
+                    'Cannot clean generated DB project.')
+        volume = project + '_blacksmith_pgdata'
+        metadata = subprocess.run(['docker', 'volume', 'inspect', volume], capture_output=True, text=True, timeout=20)
+        if metadata.returncode == 0:
+            labels = json.loads(metadata.stdout)[0].get('Labels') or {}
+            if labels.get('com.docker.compose.project') != project:
+                raise AssertionError('Refusing to remove a volume outside the generated project.')
+            cls.require(subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True, text=True, timeout=30),
+                        'Cannot remove the generated test volume.')
+
+    def test_developer_environment_and_read_only_adc_mount(self):
         result = self.require(self.exec_sdk('env', '-0'), 'Cannot inspect synthetic SDK environment.')
         environment = dict(item.split('=', 1) for item in result.stdout.split('\0') if item)
         for key, value in APPLICATION.items():
             self.assertTrue(environment[key] == value, 'Developer configuration was overridden: ' + key)
         self.assertEqual(environment['ASPNETCORE_URLS'], 'http://0.0.0.0:5100')
         self.require(self.exec_sdk('sh', '-c',
-                                  'test "$(id -u)" = 0 && test ! -e /run/secrets/blacksmith/gcp-service-account.json && test -d /root/.nuget/packages'),
-                     'Root/cache/credential-free startup contract changed.')
+                                  'test "$(id -u)" = 0 && test -f /run/secrets/blacksmith/gcp-service-account.json && test -d /root/.nuget/packages'),
+                     'Root/cache/ADC mount contract changed.')
+        result = subprocess.run(['docker', 'inspect', '--format', '{{json .Mounts}}', self.sdk],
+                                capture_output=True, text=True, timeout=20)
+        mounts = json.loads(self.require(result, 'Cannot inspect synthetic mount metadata.').stdout)
+        mount = next(m for m in mounts if m['Destination'] == APPLICATION['GOOGLE_APPLICATION_CREDENTIALS'])
+        self.assertFalse(mount['RW'])
+        self.assertEqual(mount['Source'], str(self.credential_file))
 
     def test_dependency_installation_is_repeat_safe(self):
         files = ['/var/log/apt/history.log', '/etc/apt/sources.list.d/google-cloud-sdk.list',
@@ -165,6 +198,20 @@ class RuntimeTests(unittest.TestCase):
             result = self.exec_sdk('env', 'BLACKSMITH_TEST_POSTGRES=', *args, timeout=240)
             (self.results / (label + '.log')).write_text(result.stdout + result.stderr)
             self.require(result, 'Isolated .NET ' + label + ' failed.')
+        # Compile the actual frontend test hosts after the environment rename,
+        # using their launcher's established project-reference/cache conventions.
+        for kind in ('design', 'deployment'):
+            source = REPO / f'frontend/scripts/fixtures/{kind}-test-backend'
+            target = self.fixture.root / f'fixture-{kind}'
+            shutil.copytree(source, target, ignore=shutil.ignore_patterns('bin', 'obj'))
+            project = target / 'DesignTestBackend.csproj'
+            project.write_text(project.read_text().replace('../../../../backend/src/', '../src/')
+                               .replace('../../../../backend/tests/', '../tests/'))
+            result = self.exec_sdk('dotnet', 'build', f'fixture-{kind}/DesignTestBackend.csproj',
+                                   '--configuration', 'Release', '--source', '/root/.nuget/packages',
+                                   '-p:NuGetAudit=false', '--nologo', timeout=240)
+            (self.results / f'fixture-{kind}.log').write_text(result.stdout + result.stderr)
+            self.require(result, 'Frontend ' + kind + ' fixture compilation failed.')
         counts = {}
         ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
         for trx in (self.fixture.root / 'test-results').glob('*.trx'):
@@ -207,9 +254,7 @@ class RuntimeTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(self.require(health, 'Cannot inspect test DB health.').stdout.strip(), 'unhealthy')
         finally:
-            cleanup = subprocess.run([*command, 'down', '--volumes', '--remove-orphans'],
-                                      cwd=self.fixture.root, env=clean_environment(), capture_output=True, text=True, timeout=60)
-            self.require(cleanup, 'Cannot clean generated unhealthy project.')
+            self.cleanup_database_project(project)
 
 
 if __name__ == '__main__':

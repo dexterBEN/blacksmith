@@ -35,14 +35,13 @@ public sealed class StorageDeploymentTests : IDisposable
     };
     private string Route(Guid resource, Guid operation) => $"/designs/{Design}/resources/{resource}/deployments/{operation}";
     private Task<HttpResponseMessage> Write(Guid resource, Guid operation, object body, string? tag = null,
-        bool token = true, bool consent = true)
+        bool consent = true)
     {
         var request = new HttpRequestMessage(HttpMethod.Put, Route(resource, operation)) { Content = JsonContent.Create(body) };
         request.Headers.TryAddWithoutValidation(tag is null ? "If-None-Match" : "If-Match", tag ?? "*");
-        Authorize(request, token, consent); return _client.SendAsync(request);
+        Authorize(request, consent); return _client.SendAsync(request);
     }
-    private static void Authorize(HttpRequestMessage request, bool token = true, bool consent = true) {
-        if (token) request.Headers.Add("X-Blacksmith-Deployment-Token", DeploymentApiFactory.TestToken);
+    private static void Authorize(HttpRequestMessage request, bool consent = true) {
         if (consent) request.Headers.Add("X-Blacksmith-Deploy-Consent", "true");
     }
     private async Task<JsonElement> Json(HttpResponseMessage response, HttpStatusCode expected = HttpStatusCode.OK) {
@@ -66,14 +65,14 @@ public sealed class StorageDeploymentTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, (await Write(r, op, Body("different-bucket"))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await _client.DeleteAsync($"/resources/{r}")).StatusCode);
     }
-    [Theory] [InlineData(false,false,400)] [InlineData(true,false,400)]
-    public async Task Deliberate_consent_precedes_save_with_or_without_token(bool token, bool consent, int status) {
-        Assert.Equal(status, (int)(await Write(Guid.NewGuid(), Guid.NewGuid(), Body(), token:token,consent:consent)).StatusCode);
+    [Fact]
+    public async Task Deliberate_consent_precedes_save() {
+        Assert.Equal(400, (int)(await Write(Guid.NewGuid(), Guid.NewGuid(), Body(), consent: false)).StatusCode);
         Assert.Equal(0,_factory.Cloud.Creates);
         using var scope = _factory.Services.CreateScope(); Assert.Empty(scope.ServiceProvider.GetRequiredService<BlacksmithDbContext>().Resources);
     }
     [Fact] public async Task Deployment_succeeds_without_token() {
-        var result = await Json(await Write(Guid.NewGuid(), Guid.NewGuid(), Body(), token: false));
+        var result = await Json(await Write(Guid.NewGuid(), Guid.NewGuid(), Body()));
         Assert.Equal("succeeded", result.GetProperty("deployment").GetProperty("status").GetString());
         Assert.Equal(1, _factory.Cloud.Creates);
     }

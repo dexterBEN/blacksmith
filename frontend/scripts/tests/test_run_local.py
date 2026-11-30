@@ -14,7 +14,7 @@ import unittest
 
 
 class LocalLauncherTests(unittest.TestCase):
-    token = 'fixture-only-local-token-0000000000000000000000'
+    marker = 'fixture-only-private-setting-0000000000000000000000'
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='blacksmith launcher ')
@@ -43,14 +43,14 @@ sys.exit(expected['exit'])
 ''')
         self.godot.chmod(0o700)
 
-    def launch(self, data=None, *, expected_token=None, ld=None, args=(),
+    def launch(self, data=None, *, expected_marker=None, ld=None, args=(),
                status=0, error=None, trace=False, godot_exit=0, elsewhere=False,
                missing_godot=False):
         if data is not None:
             self.env_file.write_bytes(data)
-        token = self.token if expected_token is None else expected_token
+        marker = self.marker if expected_marker is None else expected_marker
         (self.bin / 'expected.json').write_text(json.dumps({
-            'token': token, 'cwd': str(self.front),
+            'marker': marker, 'cwd': str(self.front),
             'ld': str(self.front) + (':' + ld if ld else ''),
             'args': ['--path', str(self.front), '--editor', *args],
             'exit': godot_exit,
@@ -61,7 +61,6 @@ sys.exit(expected['exit'])
             self.godot.unlink()
             (self.bin / 'dirname').symlink_to(shutil.which('dirname'))
             env['PATH'] = str(self.bin)
-        env.pop('BLACKSMITH_DEPLOYMENT_TOKEN', None)
         if ld is None:
             env.pop('LD_LIBRARY_PATH', None)
         else:
@@ -72,15 +71,14 @@ sys.exit(expected['exit'])
             capture_output=True, timeout=10)
         # Keep assertion failures sanitized: never include process output/values.
         self.assertEqual(result.returncode, status, 'Unexpected launcher exit')
-        self.assertNotIn(self.token.encode(), result.stdout + result.stderr)
-        self.assertNotIn(token.encode(), result.stdout + result.stderr)
+        self.assertNotIn(self.marker.encode(), result.stdout + result.stderr)
+        self.assertNotIn(marker.encode(), result.stdout + result.stderr)
         if error:
             self.assertIn(error.encode(), result.stderr)
         self.assertEqual((self.bin / 'called').exists(), error is None)
-        self.assertNotIn('BLACKSMITH_DEPLOYMENT_TOKEN', env)
 
-    def configuration(self, token=None):
-        return f'BlacksmithDeployment__Token={token or self.token}\n'.encode()
+    def configuration(self, marker=None):
+        return f'UNRELATED_SETTING={marker or self.marker}\n'.encode()
 
     def test_frontend_directory(self):
         self.launch(self.configuration())
@@ -96,19 +94,19 @@ sys.exit(expected['exit'])
         self.launch(self.configuration().rstrip(b'\n'))
 
     def test_bom_crlf_and_whitespace(self):
-        self.launch(b'\xef\xbb\xbf# ignored\r\n\t BlacksmithDeployment__Token=' + self.token.encode() + b'\r\n')
+        self.launch(b'\xef\xbb\xbf# ignored\r\n\t UNRELATED_SETTING=' + self.marker.encode() + b'\r\n')
 
     def test_literal_value_characters(self):
-        for token in [f'"{self.token}=#literal"', f' {self.token} ']:
+        for marker in [f'"{self.marker}=#literal"', f' {self.marker} ']:
             with self.subTest():
-                self.launch(self.configuration(token), expected_token=token)
+                self.launch(self.configuration(marker), expected_marker=marker)
 
     def test_no_shell_evaluation(self):
-        marker = self.root / 'must not execute'
-        token = self.token + f'$(touch "{marker}")'
-        self.launch(f'OTHER=$(touch "{marker}")\n'.encode() + self.configuration(token),
-                    expected_token=token)
-        self.assertFalse(marker.exists())
+        marker_path = self.root / 'must not execute'
+        value = self.marker + f'$(touch "{marker_path}")'
+        self.launch(f'OTHER=$(touch "{marker_path}")\n'.encode() + self.configuration(value),
+                    expected_marker=value)
+        self.assertFalse(marker_path.exists())
 
     def test_no_secret_in_trace(self):
         self.launch(self.configuration(), trace=True)
@@ -124,8 +122,8 @@ sys.exit(expected['exit'])
                     status=127, error='exec: godot: not found')
 
     def test_configuration_is_ignored(self):
-        for data in [b'', b'OTHER=value\n', b'BlacksmithDeployment__Token=\n',
-                     b'BlacksmithDeployment__Token=short\n', b'invalid\0content']:
+        for data in [b'', b'OTHER=value\n', b'UNRELATED_SETTING=\n',
+                     b'UNRELATED_SETTING=short\n', b'invalid\0content']:
             with self.subTest():
                 self.launch(data)
 
