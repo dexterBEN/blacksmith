@@ -647,98 +647,83 @@ provider-controlled; this API does not override them or recursively empty bucket
 
 ## Local development and database migrations
 
-### One development environment
+### Context and prerequisites
 
-The backend uses one [devcontainer](.devcontainer/devcontainer.json), based on
-`mcr.microsoft.com/dotnet/sdk:8.0`, with root user, `/workspaces/backend`, and
-`/root/.nuget/packages`. The original VS Code extensions and SDK workflow remain.
-The single [Compose file](docker-compose.yml) manages **PostgreSQL and pgAdmin
-only**. There is no Compose SDK service, profile, cloud override or alternate
-backend environment. Closing VS Code stops its SDK container; Compose services
-have a separate lifecycle.
+There is one SDK devcontainer (`mcr.microsoft.com/dotnet/sdk:8.0`, root user,
+`/workspaces/backend`, `/root/.nuget/packages`) and one Compose file managing only
+PostgreSQL 16 and pgAdmin. VS Code manages the SDK separately. HTTP uses 5100.
+No command logs in to Google, deploys cloud resources or automatically applies
+migrations during setup, build, run or ordinary tests.
 
-Framework/tool versions are unchanged: .NET target 8, EF Core/Npgsql/local
-`dotnet-ef` **8.0.11**, Google.Cloud.Storage.V1 **4.13.0**, OpenAPI **8.0.22**,
-Swashbuckle **6.6.2**. PostgreSQL uses `postgres:16`, pgAdmin `dpage/pgadmin4:8`.
-The SDK image and Google CLI APT package follow their existing update channels;
-this change does not upgrade project dependencies or pin an SDK patch.
+The canonical entry point is [`scripts/blacksmith`](scripts/blacksmith). New
+**devcontainer terminals** receive `/workspaces/backend/scripts` on PATH through
+`remoteEnv`; no host installation or profile edit is required. Rebuild/reopen the
+SDK manually after changing devcontainer configuration. Before rebuilding, use
+`./scripts/blacksmith` directly inside the SDK. On the host, invoke the path from
+any directory, for example `./backend/scripts/blacksmith db status` from the
+repository root. The SDK deliberately does not include the host Docker socket/CLI.
 
-### Private environment configuration
+| Command | Context | Behavior |
+| --- | --- | --- |
+| `help`, `--help`, `COMMAND --help` | Both | Usage, no side effects |
+| `doctor` | Both | Read-only tool/configuration presence; host Compose status; no secret values, SQL or cloud calls |
+| `setup` | SDK | Existing idempotent gcloud installation/verification and .NET restore |
+| `restore` | SDK | Restore pinned local tools and solution packages |
+| `build [-c CONFIG] [--no-restore]` | SDK | Build solution, Release by default |
+| `run [-c CONFIG] [--no-build] [--no-restore] [--urls URLS]` | SDK | Foreground API, Development and `http://0.0.0.0:5100` by default |
+| `test [--no-build] [--no-restore] [-- --filter EXPRESSION]` | SDK | Ordinary xUnit suites; PostgreSQL connection removed from the child environment, specialized facts explicitly skipped |
+| `test postgres [--sdk-container ID] [-- --filter EXPRESSION]` | Host | PostgreSQL-specific xUnit suite in a new isolated PostgreSQL/SDK pair; zero executed tests is failure |
+| `db start [--wait-timeout SECONDS]` | Host | Start `db`/`pgadmin`, bounded readiness (default 60 seconds), then confirm DB health |
+| `db stop` | Host | Stop both services; retain containers, network and volume |
+| `db status` | Host | Compose status including stopped services |
+| `migration list` | SDK | Local EF chain with `--no-connect`; does not inspect database history |
+| `migration add NAME` | SDK | Generate EF migration source only |
+| `migration plan [--output ABSOLUTE_PATH]` | SDK | Generate local idempotent EF SQL; never apply it |
+| `migration plan --dry-run` | Both | Text preview only, no file/DB operation |
+| `migration verify --backup ABSOLUTE_PATH [--sdk-container ID]` | Host | Restore a supplied protected archive into a new disposable target and rehearse SQL there |
+| `migration apply` | Both | **Blocked (exit 3)** until phase 3 establishes live-application safeguards |
 
-**`backend/.env` remains the only local environment file**, ignored by Git and
-protected with mode 0600. Do not print it, commit it or source it as shell code.
-The final issue #85 revision completed this existing file from verified historical
-Compose/devcontainer configuration and the stopped SDK's configuration. Existing
-database/pgAdmin credentials and deployment settings were preserved. This was a
-configuration cross-check, not a login to the existing database. The connection
-uses Docker service `db:5432`; no missing values currently require user input.
+Command-specific help lists supported overrides. Build/test accept configuration
+and verbosity; ordinary tests also accept logger/results-directory switches.
+`--` preserves boundaries for supported dotnet switches, such as a quoted filter.
+Arbitrary runsettings/environment injection and unknown options are rejected.
+Exit 0 means success, 2 invalid usage, 3 gated live apply; other underlying failures
+remain nonzero. Interruptions clean owned test resources and return 130/143.
+No arguments displays help, rather than starting a migration or service.
 
-| Setting | Owner and purpose |
+### Private configuration
+
+The existing **`backend/.env` is the only local backend environment file**, ignored
+by Git and protected with mode 0600. Never print, commit or shell-source it.
+
+| Variable | Purpose |
 | --- | --- |
-| `POSTGRES_USER` | Required Compose input: existing PostgreSQL role |
-| `POSTGRES_PASSWORD` | Required Compose input: existing role password |
-| `POSTGRES_DB` | Required Compose input: existing application database |
-| `PGADMIN_DEFAULT_EMAIL` | Required Compose input: private pgAdmin login |
-| `PGADMIN_DEFAULT_PASSWORD` | Required Compose input: private pgAdmin password |
-| `ASPNETCORE_URLS` | SDK/API HTTP binding: `http://0.0.0.0:5100` |
-| `BLACKSMITH_DB_CONNECTION_STRING` | Full Npgsql connection using `Host=db;Port=5432` in the devcontainer, matching the existing database/role/password |
-| `BLACKSMITH_DEPLOYMENT_ENABLED` | Existing developer-controlled enablement; absent means disabled by default |
-| `BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0`, `_1`, etc. | Exact approved project IDs; Development mode and request consent remain required |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Container path `/run/secrets/blacksmith/gcp-service-account.json`, supplied by the external read-only bind below |
-| `POSTGRES_PORT`, `PGADMIN_PORT` | Optional host ports, default 5432 and 8081; container ports stay 5432 and 80 |
-| `POSTGRES_BIND_ADDRESS`, `PGADMIN_BIND_ADDRESS` | Optional host interfaces, default `127.0.0.1` |
-| `COMPOSE_PROJECT_NAME` | Optional Compose override; use explicit `-p backend` for the preserved development data |
-| `BLACKSMITH_DOCKER_NETWORK` | Optional **host environment** input to Dev Containers; default `backend_default`, not loaded from the container's `.env` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Existing database role/password/database; Compose initialization inputs do not rotate an initialized volume's credentials |
+| `PGADMIN_DEFAULT_EMAIL`, `PGADMIN_DEFAULT_PASSWORD` | Existing pgAdmin login |
+| `ASPNETCORE_URLS` | SDK/API binding, normally `http://0.0.0.0:5100` |
+| `BLACKSMITH_DB_CONNECTION_STRING` | Full Npgsql connection, `Host=db;Port=5432` inside the SDK, matching database credentials |
+| `BLACKSMITH_DEPLOYMENT_ENABLED` | Explicit developer enablement; default disabled when absent |
+| `BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_0`, `_1`, etc. | Exact approved projects; environment and request consent safeguards still apply |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Container path `/run/secrets/blacksmith/gcp-service-account.json` |
 
-Blacksmith-specific application variables use UPPER_SNAKE_CASE. Standard tool
-variables retain their standard names. The obsolete deployment-token setting has
-been removed rather than renamed: neither API policy nor frontend requests use
-it. Google SDK access tokens are unrelated and unchanged.
+Optional Compose host overrides retain their names: `POSTGRES_PORT` (5432),
+`PGADMIN_PORT` (8081), `POSTGRES_BIND_ADDRESS` and `PGADMIN_BIND_ADDRESS` (both
+`127.0.0.1`). The devcontainer's optional **host** `BLACKSMITH_DOCKER_NETWORK`
+selector defaults to `backend_default`; Docker loads `.env` only into the SDK,
+so that host selector is not read from the container environment file.
 
-[`Program.cs`](src/CloudServices.Api/Program.cs) maps the canonical application
-keys immediately after `WebApplication.CreateBuilder(args)`:
+The existing composition root maps canonical names to `ConnectionStrings:BlacksmithDb`,
+`BlacksmithDeployment:Enabled`, and indexed `BlacksmithDeployment:ApprovedProjects:N`.
+Normal section defaults are below canonical values; explicit command-line section
+keys remain highest priority. A supplied canonical project list replaces lower-
+priority entries. The deployment policy/mapping and its xUnit tests are unchanged.
+No deployment-token variable is needed.
 
-| Environment key | Existing .NET configuration key |
-| --- | --- |
-| `BLACKSMITH_DB_CONNECTION_STRING` | `ConnectionStrings:BlacksmithDb` |
-| `BLACKSMITH_DEPLOYMENT_ENABLED` | `BlacksmithDeployment:Enabled` |
-| `BLACKSMITH_DEPLOYMENT_APPROVED_PROJECTS_N` | `BlacksmithDeployment:ApprovedProjects:N` |
-
-The sections, options and deployment policy remain unchanged. Precedence is:
-standard configuration sections (including appsettings) **< canonical keys mapped
-at startup < explicit command-line section overrides**. Canonical command-line
-keys are also projected; the command-line provider is reapplied last. Do not pass
-secrets on the command line. Remove stale exported hierarchical environment names;
-they are no longer the documented environment contract, although the standard
-.NET provider can still read hierarchical section keys.
-
-If any canonical project entry is supplied, that canonical list replaces the
-lower-priority section list instead of retaining previously approved projects.
-Indices must be nonnegative canonical integers (`0`, `1`, ...); gaps are supported.
-Invalid indices fail startup with a value-free error. An absent canonical list
-preserves section defaults; an empty project value authorizes no project.
-Tests cover precedence, multiple entries, malformed indices and the existing
-Development/enablement/consent/exact-project safeguards.
-
-The complete connection string remains explicit, using Npgsql's existing parser.
-Keep bootstrap variables and connection string consistent in the same private
-file. For Npgsql, double-quote values containing delimiters and double embedded
-quotes; the regression fixture uses semicolons, quotes and whitespace. No
-connection-string assembler or alternative configuration framework was added.
-
-The two consumers of `.env` have different syntax rules:
-
-- Docker `--env-file` injects literal `KEY=value` lines into the SDK process.
-  Use single-line assignments without `export` or surrounding shell-quote wrappers;
-  Npgsql quotes **inside** a connection string remain part of its value.
-- Compose normally reads `.env` for interpolation and passes only the five explicit
-  DB/pgAdmin `environment` settings to those containers. This does **not** export
-  application settings into the SDK or host shell. Docker's `--env-file` provides
-  SDK propagation; the composition root maps the canonical Blacksmith names above.
-- Compose also interprets quotes, `$` and some comment syntax. For a private value
-  that does not round-trip literally through both readers, do not change the
-  credential to fit the tooling. On the **host**, disable Compose's dotenv reader
-  and enter the five literal values from the same private file via hidden prompts:
+Docker `--env-file` reads raw single-line assignments; Compose additionally parses
+quotes/interpolation. Do not add `export` or shell-quote wrappers. Npgsql quoting
+inside a connection string remains part of its value. For literal values such as
+`$` that do not round-trip through both readers, preserve credentials and use the
+explicit host fallback below, entering the five values from the same private file:
 
 ```bash
 export COMPOSE_DISABLE_ENV_FILE=1
@@ -750,379 +735,178 @@ read -r -s -p 'Existing PGADMIN_DEFAULT_PASSWORD: ' PGADMIN_DEFAULT_PASSWORD
 export POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB PGADMIN_DEFAULT_EMAIL PGADMIN_DEFAULT_PASSWORD
 ```
 
-Compose then interpolates the literal host environment values without parsing
-another environment file. Keep these settings for **all** Compose-based commands
-in that shell, including migration helpers; export optional ports/project settings
-explicitly too if needed. The SDK continues reading the original raw `.env`.
-Do not use `eval`, shell-source the file, or print values for debugging. Clear
-private host exports when finished. This explicit fallback avoids introducing a
-second file or a generic dotenv/connection-string loader.
+Keep these exports for all Compose/CLI DB commands in that host shell; export
+nondefault host ports explicitly too. The SDK still reads the original raw `.env`.
+Clear private exports when finished. This is not another dotenv loader.
+For direct host .NET use outside this CLI, supply the same canonical connection
+privately with `Host=127.0.0.1` and the published port; `.env` is not automatically
+loaded by host dotnet. The CLI's daily SDK commands intentionally reject host use.
 
-Missing/empty Compose-required settings fail with their variable names and no
-credential defaults. A missing application connection does not block restore or
-compilation, but must be supplied for persistence. For private validation use
-`docker compose config --quiet`, not rendered configuration/environment dumps.
-Protect `.env` (0600) and sanitize diagnostic logs before sharing.
-See Docker's [environment precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/)
-and [Compose environment controls](https://docs.docker.com/compose/how-tos/environment-variables/envvars/).
+### Start the existing development environment
 
-### Existing data and manual transition
-
-Compose explicitly retains project `backend`, volume key `blacksmith_pgdata`,
-Docker volume **`backend_blacksmith_pgdata`**, and network **`backend_default`**.
-Container names are generated; use the unchanged service names `db` and `pgadmin`
-with `docker compose ps -q SERVICE`. The standalone SDK is identified by VS Code's
-container name/ID, not by Compose. No data, credentials, migration history or
-existing services are changed automatically.
-
-The previous PostgreSQL/pgAdmin containers were already removed manually; their
-volume and network remain. This implementation did not start, remove or rebuild
-any existing user Docker resource, apply migrations, or connect to that database.
-Changing initialization variables does not rotate credentials in an initialized
-PostgreSQL volume or automatically change a persisted pgAdmin login. The
-recovered values match existing configuration; validate the real connection only
-after manual reconstruction.
-
-### Recreate PostgreSQL/pgAdmin, then rebuild the devcontainer
-
-These commands are **manual operator steps**, not commands executed against the
-existing development environment during this issue. From the repository root:
+These are deliberate operator actions; CLI tests never start/stop the existing
+services. Verify preserved identities before starting:
 
 ```bash
 cd backend
 docker volume inspect backend_blacksmith_pgdata --format '{{.Name}}'
 docker network inspect backend_default --format '{{.Name}}'
 test -r "$HOME/.config/blacksmith/gcp-service-account.json"
-docker compose -p backend config --quiet
-docker compose -p backend up -d --wait --wait-timeout 60 db pgadmin
-docker compose -p backend ps
+./scripts/blacksmith db start
+./scripts/blacksmith db status
 ```
 
-Stop if either preserved identity is missing or differs; do not initialize a
-replacement volume. The explicit project selector keeps the existing identity
-even if a host `COMPOSE_PROJECT_NAME` override exists. Preserve the named volume;
-do not reset it, prune Docker or use a volume-removing shutdown. No migration or
-database reset is needed merely to recreate these containers.
-
-The DB healthcheck uses `pg_isready` (2-second interval, 3-second timeout, 20 retries,
-5-second start period). pgAdmin requires `service_healthy`. The CLI wait is bounded
-at 60 seconds and returns nonzero on failure; it does not stop failed containers.
-Readiness does not prove password validity or current migrations. Inspect status/
-logs privately on failure. Start Compose first so its network exists before the
-standalone SDK joins it; opening VS Code does not orchestrate Compose services.
+Project `backend`, network `backend_default` and volume `backend_blacksmith_pgdata`
+remain unchanged. Do not reset the volume to resolve credential errors. DB commands
+accept `--project NAME` for an intentionally separate project; changing project
+selects different data. An alternate SDK network must also be selected explicitly
+on the host. `db stop` never removes containers or volumes.
 
 Open **backend/** in VS Code and choose **Dev Containers: Rebuild and Reopen in
-Container** (or **Rebuild Container** if already attached). This deliberate rebuild
-recreates the SDK with the updated environment and mount. Initial attachment can
-use **Reopen in Container**. If the standalone `devcontainer` CLI is already
-installed, its manual equivalent from `backend/` is:
+Container** (or **Rebuild Container** if attached). Post-create still runs the small
+[`install_dependencies.sh`](scripts/install_dependencies.sh) bootstrap: install or
+verify Google Cloud CLI/core storage help, then restore pinned local tools and
+solution dependencies. It installs only missing prerequisites, avoids duplicate
+owned APT entries, rejects operator-managed/custom Google source conflicts, and
+propagates failures. Existing gcloud skips APT installation. Setup does not
+authenticate, select a project, generate keys or modify IAM.
+
+The external ADC **source file is required to create this devcontainer**:
+`$HOME/.config/blacksmith/gcp-service-account.json` on the Docker host is bound
+read-only at `/run/secrets/blacksmith/gcp-service-account.json`. The selector in
+`.env` points to the container path. The source remains outside Git and reattaches
+after rebuild; remote Docker requires that source on its host. Valid ADC contents
+are unnecessary for compilation/non-cloud operations; file presence is a separate
+container-creation prerequisite. The provider resolves ADC lazily.
+
+In a new devcontainer terminal:
 
 ```bash
-devcontainer up --workspace-folder "$PWD" --config .devcontainer/devcontainer.json --remove-existing-container
+blacksmith help
+blacksmith doctor
+blacksmith build
+blacksmith test --no-build --no-restore
+blacksmith run --no-build --no-restore
 ```
 
-That command deliberately replaces the SDK for this workspace. VS Code's command
-works without installing a standalone CLI. The single image-based configuration mounts that folder at `/workspaces/backend`,
-joins `backend_default` (or the explicit host network override), loads `.env` using
-Docker `--env-file`, mounts the existing external ADC file read-only, and forwards
-5100. The host file is a startup prerequisite; its contents are not required by
-compilation or non-cloud tests.
-The API is started manually after preparation; no API process or migration is
-launched automatically.
-
-### Dependency preparation and Google Cloud CLI
-
-Post-create runs:
-
-```bash
-bash scripts/install_dependencies.sh
-```
-
-The same script is safe to run again. It checks the SDK first; if gcloud is absent,
-it installs the official Google APT key/repository and `google-cloud-cli`, using
-noninteractive commands and only missing `ca-certificates`, `curl`, `gnupg`
-prerequisites. It maintains one entry in its dedicated repository file, and stops
-for manual review instead of adding a duplicate alongside an operator-managed
-Google repository elsewhere. It rejects unrelated content in the dedicated file.
-When gcloud already exists it avoids APT/network installation, verifies `gcloud
---version` and the core `gcloud storage --help` group, then restores .NET local tools
-and `BlacksmithBackend.sln`. Broken installations/downloads/restore return nonzero.
-`--help` performs no installation. The first missing-CLI installation requires root,
-APT and Internet access; the original SDK container user remains root.
-
-No optional GCP packages are needed: the provider calls Google.Cloud.Storage.V1
-in process, not `gsutil`, Kubernetes, App Engine or emulators. No optional components
-are installed separately. CLI presence is independent of deployment enablement.
-The script never logs in, generates service-account keys, selects a project,
-changes IAM, calls cloud resources or edits private deployment settings.
-See the official [Google Cloud CLI APT instructions](https://docs.cloud.google.com/sdk/docs/install-sdk#deb).
-
-### Google authentication through the existing external file
-
-The single devcontainer restores the original external ADC bind:
-
-| Location | Path |
-| --- | --- |
-| Host source, resolved before container creation | `$HOME/.config/blacksmith/gcp-service-account.json` |
-| Read-only container target | `/run/secrets/blacksmith/gcp-service-account.json` |
-| Private `.env` selector | `GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/blacksmith/gcp-service-account.json` |
-
-The tracked source uses `${localEnv:HOME}`, not a machine-specific absolute path.
-The existing source file was verified by metadata only; it was not opened or
-copied. Keep it outside Git and readable by Docker. On a remote Docker host the
-bind source must exist on that host; this configuration assumes the local Docker
-workflow. A missing source makes container creation fail rather than silently
-switching credentials. No second environment is provided.
-
-Rebuilding the SDK reattaches the same external file and injects the selector
-from the same `.env`. The adapter still resolves ADC lazily. Compilation and
-non-cloud tests do not authenticate, but the configured file bind must exist to
-create this particular devcontainer. Isolated automated validation uses an invalid
-synthetic file at a temporary external source with the same target/read-only mode;
-it never mounts the developer's credentials.
-
-No automatic login, key generation, IAM change or project selection occurs.
-Google Cloud CLI remains installed by default; CLI login and application ADC are
-separate mechanisms. Real mutation still requires valid ADC, Development mode,
-explicit enablement, an exact approved project and request consent. File presence
-and successful mounting do not prove credential validity or IAM permissions;
-real cloud operations were not executed for this issue.
-
-### Build, run and verify the API
-
-In the devcontainer terminal after successful post-create:
-
-```bash
-cd /workspaces/backend
-test "$GOOGLE_APPLICATION_CREDENTIALS" = /run/secrets/blacksmith/gcp-service-account.json
-test -r "$GOOGLE_APPLICATION_CREDENTIALS"
-gcloud --version
-dotnet build BlacksmithBackend.sln --configuration Release --no-restore
-dotnet run --project src/CloudServices.Api --urls http://0.0.0.0:5100
-```
-
-HTTP launch profiles, including IIS Express, use 5100. HTTPS retains 7147 (IIS
-Express SSL 44342). `--urls` remains an explicit override; DLL/`--no-launch-profile`
-execution uses `ASPNETCORE_URLS` and needs an explicit environment selection when
-Development is desired. Swagger is Development-only. HTTP-only use can warn about
-HTTPS redirection; trusted-local forwarding does not substitute for external TLS.
-
-The container listens on `0.0.0.0:5100` for forwarding/container access. No Docker
-host port is published by this SDK configuration. VS Code requests a localhost
-forward; verify the Ports panel keeps it private/loopback, especially with remote
-hosts. From the host with 5100 forwarded:
+`run` explicitly selects Development without a launch profile and removes the
+SDK image's lower-priority HTTP_PORTS/HTTPS_PORTS from that child process, avoiding
+the 8080-versus-5100 warning. Production defaults and deployment guards are unchanged.
+Verify localhost forwarding of 5100 in VS Code, then from the host:
 
 ```bash
 curl --fail http://localhost:5100/cloud_services/ping
 curl --fail http://localhost:5100/db/ping
 ```
 
-The first is a read-only non-cloud reachability check (also in the `.http` example);
-the second checks database time/connectivity, not migrated schema. Local CRUD needs
-the prepared schema; **startup never applies migrations**. Frontend
-`BLACKSMITH_BACKEND_URL` still defaults to `http://localhost:5100`; explicit fixture
-ports remain valid. The unchanged frontend snapshot launcher takes the SDK ID and
-uses `/workspaces/backend`, root's NuGet cache and the SDK's connection setting.
-Find the standalone SDK in VS Code/Docker, for example from `backend/` on the host:
+These checks establish reachability/database time, not schema currency or cloud
+permissions. Saving/CRUD needs the prepared schema. Startup never applies migrations.
+
+### Migration preview and isolated rehearsal
+
+The existing EF Core 8.0.11 tool and eight committed migrations remain authoritative:
+initial/legacy Resource schema, ownership, catalog, configuration, occupancy/revision,
+deployment records and deletion receipts. Use `migration list` for exact local IDs.
+It deliberately does not query a database's applied history.
+
+`migration add NAME` writes migration source files. `migration plan` builds the
+startup project and writes idempotent SQL to a protected temporary directory, or
+a new absolute `--output` file. Existing outputs are never overwritten. Neither
+command reads/applies live database history. Review generated SQL and provider
+transaction boundaries; do not assume whole-plan rollback.
+
+For rehearsal, supply an existing reviewed archive **outside the checkout**, with
+no group/other permissions (normally 0600). The CLI does not create a development
+backup automatically:
 
 ```bash
-docker ps --filter "label=devcontainer.local_folder=$PWD" --format '{{.ID}} {{.Names}}'
+./scripts/blacksmith migration plan --dry-run
+./scripts/blacksmith migration verify --backup /private/path/reviewed.dump --sdk-container SDK_ID
 ```
 
-Supply that ID through `DOTNET_CONTAINER` when using the legacy migration helper;
-its machine-specific default cannot identify every developer's SDK. `PG_USER` is
-also independent: supply the existing database role, and respect the helper's
-fixed database assumption described below. No migration runner refactor is included.
-The private PostgreSQL test runner remains separate and needs its own unprivileged
-OS user and server binaries; the SDK's root user is intentionally unchanged.
+Verify uses the same isolated PostgreSQL/SDK mechanism as `test postgres` below,
+restores into `blacksmith_rehearsal`, generates local EF idempotent SQL, applies
+it only there, compares Design/Resource/catalog counts, and records migration
+history. It requires these three tables in the archive, matching the former
+helper's scope. Equal counts do not establish row equality, configuration/recovery
+record preservation, schema correctness or safe live locking. A successful rehearsal
+is not permission or proof for live apply. Restored data and error logs are private;
+artifacts remain in an owner-only temporary directory. The archive is not modified.
 
-A host SDK can build/test without cloud authentication. For direct host API use,
-`.env` is not automatically loaded into the host process. Privately supply the
-same application settings, adapting the DB connection to `Host=127.0.0.1` and the
-published `POSTGRES_PORT`, rather than the container-only hostname `db`:
-
-```bash
-read -r -s -p 'Host Npgsql connection from private configuration: ' BLACKSMITH_DB_CONNECTION_STRING
-export BLACKSMITH_DB_CONNECTION_STRING
-dotnet run --project src/CloudServices.Api --urls http://127.0.0.1:5100
-unset BLACKSMITH_DB_CONNECTION_STRING
-```
-
-Developer cloud policy must likewise be supplied explicitly for direct host use;
-neither host `dotnet` nor Compose interpolation loads it automatically.
-
-### Migration chain and deliberate application
-
-**Startup never applies migrations.** The committed chain is:
-
-| Migration ID | Effect |
-| --- | --- |
-| `20251229003351_InitialCreate` | Original Resource table |
-| `20251229011642_AddResourcesTable` | Rename x/y/time columns; timestamp default |
-| `20261019050301_AddDesignOwnership` | Designs, stable compatibility owner/backfill, required restrictive owner FK |
-| `20261019094942_AddResourceTypeCatalog` | Six entries, optional classification, exact-code backfill/index/FK |
-| `20261025205111_AddResourceConfigurations` | One JSONB configuration per Resource, version check, cascade |
-| `20261026040000_EnforceResourceIdentityAndOccupancy` | Locked duplicate preflight; revision backfill 1; unique Design/tile index |
-| `20261027011918_AddStorageDeployments` | Durable deployment intent/attempts, keys/checks/constraints |
-| `20261029053949_AddStorageDeletions` | Independent deletion receipts/attempts, keys/checks/constraints |
-
-Inspect/generate without applying, from `backend/`, using the local tool manifest:
-
-```bash
-dotnet tool restore
-dotnet ef migrations list --no-connect --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api
-dotnet ef migrations has-pending-model-changes --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api
-dotnet ef migrations script --idempotent --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api --output /tmp/blacksmith-reviewed-migrations.sql
-```
-
-Before an authorized update: select/verify the target connection and history, pause
-writers, take a protected backup **outside Git**, list its archive and prove restore
-to a separate disposable database. Record IDs/coordinates/configuration and
-recovery-record counts. Inspect duplicate groups:
-
-```sql
-SELECT design_id, x, y, count(*)
-FROM resources
-GROUP BY design_id, x, y
-HAVING count(*) > 1;
-```
-
-The occupancy migration locks writers and aborts if duplicates exist; it never
-silently deletes or relocates records. Investigate groups explicitly before
-retrying. Review generated SQL/locking and rehearse on the restored copy. Apply
-only to the selected target after backup/review, with secrets supplied through
-protected runtime configuration, not CLI passwords:
-
-```bash
-dotnet ef database update 20261029053949_AddStorageDeletions --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api
-```
-
-Then inspect history, preserved rows/configurations/receipts, revision backfill,
-JSONB/FKs/indexes and canonical API read-back before resuming writers. This is an
-operator procedure, not an action performed by this documentation change.
-
-[`scripts/migrations.sh`](scripts/migrations.sh) is a retained host-side rehearsal/
-apply helper, not a general migration manager. Its `--help` incorrectly names
-`manage_migrations.sh`; invoke the actual file. `--dry-run` has no DB effect;
-`--verify` restores an existing backup into a new DB on the Compose server and
-retains it. `--apply` creates a fresh backup in the backend checkout, rehearses,
-then requires interactive `APPLY blacksmith_db` and no active DB clients. It is
-hard-coded to `blacksmith_db`, defaults to a machine-specific .NET container name,
-and compares only Design/Resource/catalog counts. `BACKUP_FILE` overrides verify
-input only, not apply output. Its checks do not validate configuration/recovery
-records or replace the protected-backup/preflight procedure above. The helper is
-unchanged; do not run its apply mode as part of ordinary documentation/test work.
-
-Migration-helper hardening, its stale help filename, and migration-add guidance
-are deferred to the migration tooling phase. Its legacy `PG_USER` default is not
-derived from `.env`; an operator must supply the correct role explicitly if
-using that helper. This phase does not apply migrations or change its behavior.
-
-Downgrades are not lossless: configuration Down drops documents; catalog Down
-loses explicit classifications; ownership Down loses Design metadata/relations;
-revision/index Down loses conflict protection. Dropping deployment or deletion
-records destroys recovery evidence while remote effects may still exist. Prefer
-a compatible application rollback with additive schema retained; preserve backups
-and never downgrade/purge lifecycle records while cloud outcomes remain relevant.
+The old `migrations.sh --dry-run` maps to `migration plan --dry-run`; `--verify`
+maps to `migration verify --backup ...`. Unlike the former helper, rehearsal uses
+its own disposable server and removes that server on exit; protected SQL/logs/counts/
+history remain for investigation, rather than retaining a DB on the development
+server. Old cwd assumptions, fixed database/role and machine-specific SDK defaults
+are removed. `--apply` has **no enabled replacement**: `migration apply` fails before
+any side effect. Full-interval writer exclusion, explicit live target/plan binding,
+protected live backup and recovery procedures remain phase 3 work. The legacy
+scripts have been removed; there are no permanent wrappers or duplicate logic.
 
 ## Testing
 
-Configuration/setup checks use Python's standard library. From the repository root:
+The xUnit application, integration and PostgreSQL suites remain authoritative.
+No frontend production, fixture or test contract is changed by this CLI.
 
-```bash
-python3 -m unittest discover -s backend/tests/tooling -v
-bash -n backend/scripts/install_dependencies.sh
-```
-
-The model checks need the Docker Compose CLI but no daemon. Synthetic temporary
-fixtures replace the private `.env`; tests never read its values or real ADC.
-They cover the single-environment contract, required settings, explicit special-
-character handling, loopback/network/volume defaults, readiness, script compatibility,
-CLI verification/install failure propagation, repeat execution and repository
-handling. A test-only copy relocates APT paths and stubs executables for deterministic
-installation logic checks; no privileged host changes or network calls are made.
-
-Five runtime cases are explicitly opt-in:
-
-```bash
-BLACKSMITH_TOOLING_DOCKER_TESTS=1 python3 -m unittest discover -s backend/tests/tooling -v
-```
-
-They require Docker, the declared images, Internet for first gcloud installation,
-and a Dev Containers CLI (standalone or the existing VS Code extension's bundled
-CLI with Node). Set `BLACKSMITH_DEVCONTAINER_CLI` to a CLI executable or bundled
-`.js` path if needed. An unavailable CLI is reported as a skip, not success.
-
-Runtime validation creates generated `blacksmith_issue85_<UUID>` Compose projects
-with separate DB networks/volumes and random loopback host ports. It starts the
-**actual single image-based devcontainer via the CLI**, rather than substituting a
-Compose SDK service. Startup uses `--skip-post-create` only to preload a copied
-NuGet cache when supplied, then runs the real configured lifecycle hook with
-`run-user-commands`. It checks real gcloud installation and repeated preparation,
-canonical developer flags/ADC selector and multiple project entries, root cache
-compatibility, Release build, non-cloud .NET tests, both frontend test-host builds,
-API port 5100, and DB connectivity with a delimiter/quote-containing synthetic
-password. The external ADC source alone is replaced by an invalid temporary
-fixture; Docker mount metadata must show the configured target and read-only mode. A separate disposable unhealthy DB verifies bounded
-failure. No migration or cloud deployment is executed.
-
-`BLACKSMITH_TOOLING_NUGET_CACHE` optionally supplies a **copy** of a package cache;
-it is copied into the disposable SDK, never mounted writable. Offline snapshot
-restore then uses only that cache and disables NuGet vulnerability auditing; it
-never changes repository restore settings. `BLACKSMITH_TOOLING_RESULTS` optionally
-retains synthetic logs/counters outside the repository. Cleanup removes only the
-SDK identified by its generated workspace label and the generated Compose project/
-volumes, restoring ownership of its temporary root-written snapshot first.
-
-This validates CLI startup and lifecycle commands, not the graphical VS Code
-connection, port-forward UI, HTTPS or Godot E2E. The real ADC file is never
-mounted by tests; its validity, actual cloud authorization and the reconstructed
-development database connection remain operator checks. Frontend test hosts are
-compiled rather than executed because their normal startup applies migrations.
-
-Run from `backend/`, with .NET 8 and restored dependencies:
-
-```bash
-dotnet restore BlacksmithBackend.sln
-dotnet build BlacksmithBackend.sln --configuration Release --no-restore
-dotnet test BlacksmithBackend.sln --configuration Release --no-build --no-restore
-```
-
-| Suite | Boundary and coverage |
+| Suite | Coverage |
 | --- | --- |
-| `Blacksmith.Application.Tests` | In-memory repository ports; services, classification and strict validation |
-| `Blacksmith.IntegrationTests` | Real controllers/services/EF with in-memory SQLite; fake provider/health; Npgsql model/snapshot checks without DB connection; SDK adapter tests with injected Storage clients/project resolver |
-| `Blacksmith.PostgreSql.Tests` | Real migrations, native JSONB, FKs, unique occupancy, parent/advisory locks, concurrent writes, claims and cleanup recovery; per-test disposable databases and fake provider |
+| `Blacksmith.Application.Tests` | In-memory use cases and validation |
+| `Blacksmith.IntegrationTests` | HTTP/SQLite contracts, SDK adapter fakes, existing environment mapping/policy checks |
+| `Blacksmith.PostgreSql.Tests` | Real PostgreSQL migrations, JSONB/FKs/indexes, locks/concurrency and cloud-lifecycle persistence with fake providers |
 
-PostgreSQL cases are explicitly **skipped** without `BLACKSMITH_TEST_POSTGRES`.
-SQLite passing does not validate PostgreSQL migrations or concurrency semantics.
-That variable must identify an **isolated test server** permitting CREATE DATABASE;
-fixtures create/drop only random `blacksmith_issue7_<UUID>` databases. The supplied
-administrative database is not migrated/cleared. Never point it at a development
-or production server for destructive tests.
-
-The preferred private-server helper requires PostgreSQL 16 `initdb`/`pg_ctl` and an
-unprivileged OS user (initdb refuses root). From a machine with SDK/server binaries:
+Ordinary `blacksmith test` clears `BLACKSMITH_TEST_POSTGRES` in the child process,
+so PostgreSQL facts report their skips. Test filters retain quoted argument
+boundaries; test-environment/runsettings injection is not supported. For explicit
+PostgreSQL tests, run on the **host**:
 
 ```bash
-PG_BINDIR=/usr/lib/postgresql/16/bin bash scripts/test-postgresql.sh --no-build --no-restore
+./backend/scripts/blacksmith test postgres --sdk-container SDK_ID
+./backend/scripts/blacksmith test postgres --sdk-container SDK_ID -- --filter 'FullyQualifiedName~MigrationTests'
 ```
 
-[`test-postgresql.sh`](scripts/test-postgresql.sh) initializes its own cluster under
-`/tmp/blacksmith-pg-tests.*`, disables TCP, restricts its Unix socket, exports a
-private test connection, runs the full solution in Release and stops only its own
-server on exit. Logs/files remain for inspection. It ignores the application's
-connection/Docker volumes. `PG_BINDIR` selects binaries; `DOTNET_COMMAND` selects
-the SDK command. The SDK devcontainer does **not** install PostgreSQL server binaries
-or provide an unprivileged test user automatically; use a separately prepared test
-environment rather than reusing the running development database.
+Prerequisites: Docker daemon, cached `postgres:16` and .NET SDK 8 images, standard
+Linux Bash/core utilities, and the backend SDK's restored NuGet cache. A unique
+backend devcontainer is detected by its workspace label; otherwise pass its ID.
+The cache container may be stopped and is never started or modified. The CLI copies
+only `/root/.nuget/packages`; it does not inherit that container's environment,
+private file, ADC or development connection. Missing packages fail offline rather
+than falling back to another server. No host packages or users are installed.
 
-`DeploymentApiFactory` replaces provisioner/deleter ports in test DI; production
-has no configuration switch selecting a fake provider. The frontend's separate
-[fake-provider persistence/deployment harness](../frontend/src/README.md) additionally
-uses a dedicated test API/database, full Godot quit/reopen and recovery checks.
-This is simulated cloud behavior, not live GCP validation. No real provisioning or
-deletion is required for normal tests or this documentation.
+Each run creates a labeled internal network, PostgreSQL 16 with tmpfs data and no
+published ports, and a temporary SDK with a source/cache copy. Ownership and tmpfs
+identity are checked before SQL. The new test connection is generated by the CLI;
+xUnit creates/drops its own `blacksmith_issue7_<GUID>` databases. Only the PostgreSQL
+project runs, so a passing SQLite suite cannot mask skipped PostgreSQL facts.
+The command reports discovered/executed/passed/failed/skipped TRX counts and fails
+if none execute. Configuration/filter/verbosity overrides are supported, but result
+paths and build are owned by the command. NuGet auditing is disabled only in this
+offline disposable snapshot, not normal project restore.
+
+On success/failure/INT/TERM the CLI removes only its labeled SDK, PostgreSQL and
+network, restoring temporary file ownership. Protected artifacts are retained
+outside the checkout. No development volume/network is used or removed. This is
+an isolated Docker test mechanism, not completion of phase 4 test infrastructure.
+
+Small reproducible Bash regression checks replace the backend Python tooling layer:
+
+```bash
+bash -n backend/scripts/blacksmith
+bash -n backend/scripts/install_dependencies.sh
+bash backend/tests/cli-checks.sh
+# When installed:
+shellcheck backend/scripts/blacksmith backend/scripts/install_dependencies.sh backend/tests/cli-checks.sh
+```
+
+They exercise help/content, invalid inputs, exit codes, context rejection, live-apply
+blocking, installer failures, source-conflict preservation and safe dry-run from
+other directories. They need no Docker daemon, private config or network. Real
+Compose readiness/stop, ADC mount, fresh-terminal PATH, gcloud installation/repeat,
+API connectivity and PostgreSQL execution require disposable runtime validation;
+static checks alone do not certify those behaviors. Some former APT mock branches
+are no longer automated: package-selection/deduplication specifics remain manual
+checks of the unchanged installer. Do not equate manual smoke checks with lost
+regression coverage. ShellCheck availability and runtime results are reported
+separately when validating a change.
 
 ## Current limitations
 

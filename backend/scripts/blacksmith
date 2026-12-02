@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+# Project-local development commands. Never source private configuration.
+set +x
+set -Eeuo pipefail
+backend_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo_dir="$(cd -- "$backend_dir/.." && pwd -P)"
+solution="$backend_dir/BlacksmithBackend.sln"
+configuration=Release
+forward=()
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+usage_error() { printf 'ERROR: %s; use command --help.\n' "$*" >&2; exit 2; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "Required tool missing: $1"; }
+in_sdk() { [[ "$backend_dir" == /workspaces/backend && -f /.dockerenv ]]; }
+require_sdk() { in_sdk || fail 'Run this command in the backend SDK devcontainer (/workspaces/backend).'; need dotnet; }
+require_host() { ! in_sdk || fail 'Run this command on the host, not inside the SDK devcontainer.'; need docker; docker info >/dev/null 2>&1 || fail 'Docker daemon is unavailable.'; }
+is_help() { [[ "${1:-}" == --help || "${1:-}" == -h ]]; }
+help() {
+    cat <<'HELP'
+Usage: blacksmith COMMAND [OPTIONS]
+SDK:  setup | restore | build | run | test | migration list|add|plan
+Host: db start|stop|status | test postgres | migration verify
+Both: help | --help | doctor | migration plan --dry-run
+      migration apply is BLOCKED until phase 3 (no operation).
+
+SDK build/test/run default to Release; run selects Development and port 5100.
+Use COMMAND --help, including 'test postgres --help' and 'migration --help'.
+No command applies live migrations, authenticates or deploys cloud resources.
+Host invocation from any directory: /path/to/backend/scripts/blacksmith help
+HELP
+}
+# Forward only supported dotnet switches. In particular, callers cannot inject
+# a test environment/runsettings file that re-enables a development PG target.
+parse_dotnet() {
+    local kind="$1"; shift
+    configuration=Release; forward=()
+    while (($#)); do
+        case "$1" in
+            --) shift ;;
+            -c|--configuration) (($#>=2)) && [[ -n "$2" ]] || usage_error 'Missing configuration'; configuration="$2"; shift 2 ;;
+            --filter|--verbosity|-v)
+                [[ "$kind" == test || "$1" != --filter ]] || usage_error 'Filter is a test option'
+                (($#>=2)) || usage_error "Missing value for $1"; forward+=("$1" "$2"); shift 2 ;;
+            --no-restore) forward+=("$1"); shift ;;
+            --no-build) [[ "$kind" == test ]] || usage_error '--no-build is a test option'; forward+=("$1"); shift ;;
+            --logger|--results-directory)
+                [[ "$kind" == test ]] && (($#>=2)) || usage_error "Unsupported/missing option: $1"
+                forward+=("$1" "$2"); shift 2 ;;
+            *) usage_error "Unknown $kind option" ;;
+        esac
+    done
+}
+daily() {
+    local cmd="$1"; shift
+    if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"
+        if [[ "$cmd" == setup || "$cmd" == restore ]]; then
+            printf 'SDK: blacksmith %s (no arguments)\n' "$cmd"
+            return
+        fi
+        printf 'SDK: blacksmith %s [-c CONFIG] [--no-restore] [--verbosity LEVEL]\n' "$cmd"
+        [[ "$cmd" != test ]] || echo 'Also: [--no-build] [-- --filter EXPRESSION] [--logger LOGGER] [--results-directory DIR]'
+        return
+    fi
+    case "$cmd" in
+        setup|restore) (($#==0)) || usage_error "$cmd takes no arguments" ;;
+        *) parse_dotnet "$cmd" "$@" ;;
+    esac
+    require_sdk; cd -- "$backend_dir"
+    case "$cmd" in
+        setup) exec bash "$backend_dir/scripts/install_dependencies.sh" ;;
+        restore) dotnet tool restore; exec dotnet restore "$solution" ;;
+        build) exec dotnet build "$solution" --configuration "$configuration" "${forward[@]}" ;;
+        test)
+            echo 'Ordinary suites: PostgreSQL facts are deliberately skipped; use host: blacksmith test postgres.'
+            exec env -u BLACKSMITH_TEST_POSTGRES dotnet test "$solution" --configuration "$configuration" "${forward[@]}" ;;
+    esac
+}
+run_api() {
+    local urls=http://0.0.0.0:5100
+    configuration=Release; forward=()
+    if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"; echo 'SDK: blacksmith run [-c CONFIG] [--no-build] [--no-restore] [--urls URLS]'; return; fi
+    while (($#)); do
+        case "$1" in
+            -c|--configuration|--urls)
+                (($#>=2)) && [[ -n "$2" ]] || usage_error "Missing value for $1"
+                if [[ "$1" == --urls ]]; then urls="$2"; else configuration="$2"; fi; shift 2 ;;
+            --no-build|--no-restore) forward+=("$1"); shift ;;
+            *) usage_error "Unknown run option" ;;
+        esac
+    done
+    require_sdk; cd -- "$backend_dir"
+    # The SDK image's HTTP_PORTS=8080 otherwise produces a misleading URLS warning.
+    exec env -u ASPNETCORE_HTTP_PORTS -u ASPNETCORE_HTTPS_PORTS \
+        ASPNETCORE_ENVIRONMENT=Development DOTNET_ENVIRONMENT=Development \
+        dotnet run --project src/CloudServices.Api --configuration "$configuration" \
+        --no-launch-profile "${forward[@]}" -- --urls "$urls"
+}
+compose_command() {
+    compose=(docker compose --project-directory "$backend_dir" -f "$backend_dir/docker-compose.yml" -p "$project")
+    "${compose[@]}" config --quiet >/dev/null 2>&1 || fail 'Invalid Compose configuration; check required POSTGRES_/PGADMIN_ settings privately.'
+}
+db_command() {
+    local action="${1:-}"; (($#)) && shift
+    case "$action" in start|stop|status) ;; --help|-h|'') echo 'Host: blacksmith db start|stop|status [--project NAME] (start: [--wait-timeout SECONDS], default 60)'; return ;; *) usage_error 'Unknown db command' ;; esac
+    if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"; echo "Host: blacksmith db $action [--project NAME] (start also accepts --wait-timeout SECONDS)"; return; fi
+    project=backend; local wait_seconds=60
+    while (($#)); do
+        case "$1" in
+            --project) (($#>=2)) && [[ "$2" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || usage_error 'Invalid project'; project="$2"; shift 2 ;;
+            --wait-timeout) [[ "$action" == start ]] && (($#>=2)) && [[ "$2" =~ ^[1-9][0-9]{0,2}$ ]] || usage_error 'Invalid wait timeout'; wait_seconds="$2"; shift 2 ;;
+            *) usage_error "Unknown db option" ;;
+        esac
+    done
+    require_host; compose_command
+    case "$action" in
+        start)
+            "${compose[@]}" up -d --wait --wait-timeout "$wait_seconds" db pgadmin
+            # A successful Compose exit alone is insufficient on some wait/timeout
+            # paths. Require the observed DB health before reporting readiness.
+            local db_id admin_id
+            db_id="$("${compose[@]}" ps -q db)"; admin_id="$("${compose[@]}" ps -q pgadmin)"
+            [[ -n "$db_id" && "$(docker inspect --format '{{.State.Health.Status}}' "$db_id")" == healthy ]] || fail 'Database readiness not confirmed after Compose startup.'
+            [[ -n "$admin_id" && "$(docker inspect --format '{{.State.Running}}' "$admin_id")" == true ]] || fail 'pgAdmin is not running after Compose startup.'
+            ;;
+        stop) exec "${compose[@]}" stop db pgadmin ;;
+        status) exec "${compose[@]}" ps -a db pgadmin ;;
+    esac
+}
+doctor() {
+    (($#==0)) || { if is_help "$1"; then (($#==1)) || usage_error "Help takes no other arguments"; echo 'Both: blacksmith doctor (read-only; no configuration values printed)'; return; fi; usage_error 'doctor takes no options'; }
+    local bad=0 item
+    if in_sdk; then
+        echo 'Context: backend SDK'
+        for item in dotnet gcloud; do if command -v "$item" >/dev/null 2>&1; then echo "$item: available"; else echo "$item: MISSING"; bad=1; fi; done
+        [[ -n "${BLACKSMITH_DB_CONNECTION_STRING:-}" ]] && echo 'Application connection: present (redacted)' || { echo 'Application connection: MISSING'; bad=1; }
+        [[ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" && -f "${GOOGLE_APPLICATION_CREDENTIALS:-}" && -r "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]] && echo 'ADC selector/file: present (validity not checked)' || { echo 'ADC selector/file: MISSING'; bad=1; }
+        echo 'Database service readiness: use doctor or db status on host; no SQL/cloud calls made.'
+    else
+        echo 'Context: host'
+        if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+            echo 'Docker daemon: available'; project=backend
+            if (compose_command) >/dev/null 2>&1; then
+                echo 'Compose configuration: valid (values redacted)'
+                docker compose --project-directory "$backend_dir" -f "$backend_dir/docker-compose.yml" -p backend ps -a db pgadmin
+            else echo 'Compose configuration: invalid/missing required settings'; bad=1; fi
+        else echo 'Docker daemon: MISSING'; bad=1; fi
+        [[ -f "$backend_dir/.env" ]] && echo 'Private .env: present (not sourced)' || { echo 'Private .env: MISSING'; bad=1; }
+        [[ -r "${HOME}/.config/blacksmith/gcp-service-account.json" ]] && echo 'External ADC source: present (contents not read)' || { echo 'External ADC source: MISSING'; bad=1; }
+    fi
+    return "$bad"
+}
+# Host-owned, disposable PostgreSQL/SDK pair. No development network, volume,
+# connection or credentials are inherited. All SQL runs only after ownership checks.
+run_dir=''; pg_container=''; sdk_container=''; test_network=''; run_id=''
+owned() { [[ "$(docker "$1" inspect --format '{{index .Labels "blacksmith.run"}}' "$2" 2>/dev/null)" == "$run_id" ]]; }
+owned_container() { [[ "$(docker inspect --format '{{index .Config.Labels "blacksmith.run"}}' "$1" 2>/dev/null)" == "$run_id" ]]; }
+cleanup() {
+    local status=$?
+    trap - EXIT INT TERM
+    if [[ -n "$sdk_container" ]] && owned_container "$sdk_container"; then
+        docker exec "$sdk_container" chown -R "$(id -u):$(id -g)" /workspaces/backend /root/.nuget/packages >/dev/null 2>&1 || status=1
+        docker rm -f "$sdk_container" >/dev/null 2>&1 || status=1
+    fi
+    if [[ -n "$pg_container" ]] && owned_container "$pg_container"; then docker rm -f "$pg_container" >/dev/null 2>&1 || status=1; fi
+    if [[ -n "$test_network" ]] && owned network "$test_network"; then docker network rm "$test_network" >/dev/null 2>&1 || status=1; fi
+    [[ -z "$run_dir" ]] || printf 'Protected artifacts retained: %s\n' "$run_dir"
+    exit "$status"
+}
+select_cache() {
+    if [[ -z "$cache_sdk" ]]; then
+        local -a matches=()
+        mapfile -t matches < <(docker ps -aq --filter "label=devcontainer.local_folder=$backend_dir")
+        ((${#matches[@]}==1)) || fail 'Specify --sdk-container ID for the existing backend package cache (container may be stopped).'
+        cache_sdk="${matches[0]}"
+    fi
+    [[ "$(docker inspect --format '{{index .Config.Labels "devcontainer.local_folder"}}' "$cache_sdk" 2>/dev/null)" == "$backend_dir" ]] || fail 'Cache container is not the devcontainer for this backend directory.'
+}
+check_target() {
+    owned_container "$pg_container" && owned_container "$sdk_container" && owned network "$test_network" || fail 'Disposable target ownership could not be verified.'
+    [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}{{end}}{{end}}' "$pg_container")" == tmpfs ]] || fail 'Test PostgreSQL must use private tmpfs data, never a volume.'
+}
+sdk_exec() { docker exec -w /workspaces/backend "$sdk_container" "$@"; }
+prepare_isolation() {
+    require_host
+    need tar; need mktemp; need stat
+    docker image inspect postgres:16 >/dev/null 2>&1 && docker image inspect mcr.microsoft.com/dotnet/sdk:8.0 >/dev/null 2>&1 || fail 'Cache postgres:16 and mcr.microsoft.com/dotnet/sdk:8.0 images first (manual docker pull).'
+    select_cache
+    umask 077
+    run_dir="$(mktemp -d /tmp/blacksmith-isolated.XXXXXXXX)"
+    run_id="${run_dir##*.}"
+    pg_container="blacksmith_pg_$run_id"; sdk_container="blacksmith_sdk_$run_id"; test_network="blacksmith_net_$run_id"
+    trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+    mkdir "$run_dir/backend" "$run_dir/packages"
+    tar -C "$backend_dir" --exclude=bin --exclude=obj --exclude=.env --exclude=__pycache__ --exclude=test-results \
+        -cf - BlacksmithBackend.sln .config src tests scripts | tar -C "$run_dir/backend" -xf -
+    docker cp "$cache_sdk:/root/.nuget/packages/." "$run_dir/packages" >/dev/null 2>&1 || fail 'Cannot copy the existing backend package cache; run SDK restore first.'
+    cat > "$run_dir/backend/NuGet.Config" <<'NUGET'
+<configuration><packageSources><clear/><add key="offline" value="/root/.nuget/packages"/></packageSources></configuration>
+NUGET
+    docker network create --internal --label "blacksmith.run=$run_id" "$test_network" >/dev/null
+    # Generated synthetic credentials; values are passed by environment name only.
+    export POSTGRES_PASSWORD="synthetic_${run_id}_only"
+    docker run -d --name "$pg_container" --label "blacksmith.run=$run_id" --network "$test_network" --network-alias postgres \
+        --mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-mode=0700 \
+        -e POSTGRES_PASSWORD -e POSTGRES_USER=blacksmith_test -e POSTGRES_DB=postgres postgres:16 >/dev/null
+    docker run -d --name "$sdk_container" --label "blacksmith.run=$run_id" --network "$test_network" \
+        --mount "type=bind,source=$run_dir/backend,target=/workspaces/backend" \
+        --mount "type=bind,source=$run_dir/packages,target=/root/.nuget/packages" \
+        -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e NuGetAudit=false mcr.microsoft.com/dotnet/sdk:8.0 sleep infinity >/dev/null
+    check_target
+    local ready=false
+    for ((attempt=0;attempt<30;attempt++)); do
+        if docker exec "$pg_container" pg_isready -h 127.0.0.1 -U blacksmith_test -d postgres >/dev/null 2>&1; then ready=true; break; fi
+        sleep 1
+    done
+    [[ "$ready" == true ]] || fail 'Disposable PostgreSQL did not become ready within 30 seconds.'
+    export BLACKSMITH_TEST_POSTGRES="Host=postgres;Username=blacksmith_test;Password=$POSTGRES_PASSWORD;Database=postgres;Pooling=false"
+    # Never inherit the development connection, ADC, project policy or test target.
+    sdk_exec dotnet tool restore > "$run_dir/restore.log" 2>&1 || fail 'Offline tool restore failed; see protected restore.log.'
+    sdk_exec dotnet restore BlacksmithBackend.sln -p:NuGetAudit=false >> "$run_dir/restore.log" 2>&1 || fail 'Offline solution restore failed; see protected restore.log.'
+}
+postgres_test() {
+    if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"
+        echo 'Host: blacksmith test postgres [--sdk-container ID] [-c CONFIG] [-- --filter EXPRESSION] [--verbosity LEVEL]'
+        echo 'Uses cached SDK/PG16 images + a copy of backend NuGet cache. Creates/removes only owned disposable resources; logs retained.'
+        return
+    fi
+    cache_sdk=''; local -a opts=()
+    while (($#)); do
+        if [[ "$1" == --sdk-container ]]; then (($#>=2)) || usage_error 'Missing SDK container'; cache_sdk="$2"; shift 2; else opts+=("$1"); shift; fi
+    done
+    parse_dotnet test "${opts[@]}"
+    for option in "${forward[@]}"; do
+        case "$option" in --logger|--results-directory|--no-build) usage_error 'postgres owns its build/result paths; only filter, verbosity, no-restore and configuration overrides are supported' ;; esac
+    done
+    prepare_isolation
+    local test_status=0
+    docker exec -w /workspaces/backend -e BLACKSMITH_TEST_POSTGRES "$sdk_container" dotnet test \
+        tests/Blacksmith.PostgreSql.Tests/Blacksmith.PostgreSql.Tests.csproj --configuration "$configuration" \
+        --logger 'trx;LogFileName=postgres.trx' --results-directory /workspaces/backend/test-results "${forward[@]}" || test_status=$?
+    local trx="$run_dir/backend/test-results/postgres.trx" counters total executed passed failed
+    [[ -f "$trx" ]] || fail 'PostgreSQL tests produced no TRX results.'
+    counters="$(sed -n 's/.*<Counters \([^>]*\)\/.*/\1/p' "$trx")"
+    [[ "$counters" =~ total=\"([0-9]+)\" ]] || fail 'Missing test discovery count'; total="${BASH_REMATCH[1]}"
+    [[ "$counters" =~ executed=\"([0-9]+)\" ]] || fail 'Missing executed count'; executed="${BASH_REMATCH[1]}"
+    [[ "$counters" =~ passed=\"([0-9]+)\" ]] || fail 'Missing passed count'; passed="${BASH_REMATCH[1]}"
+    [[ "$counters" =~ failed=\"([0-9]+)\" ]] || fail 'Missing failed count'; failed="${BASH_REMATCH[1]}"
+    printf 'PostgreSQL: discovered=%s executed=%s passed=%s failed=%s skipped=%s\n' "$total" "$executed" "$passed" "$failed" "$((total-executed))"
+    ((total>0 && executed>0)) || fail 'No PostgreSQL tests executed (none discovered or all skipped).'
+    ((test_status==0)) || exit "$test_status"
+    ((failed==0)) || fail "PostgreSQL results contain failures."
+}
+migration() {
+    local action="${1:-}"; (($#)) && shift
+    if [[ "$action" == apply ]]; then
+        if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"; echo 'migration apply: BLOCKED until phase 3; no live operation is implemented.'; return; fi
+        echo 'ERROR: migration apply is blocked until phase 3: protected backup, reviewed target and full writer exclusion are not established.' >&2; exit 3
+    fi
+    case "$action" in
+        ''|--help|-h) echo 'migration list (SDK, local/no DB history) | add NAME (SDK) | plan [--output ABSOLUTE_PATH] (SDK) | plan --dry-run (both) | verify --backup ABSOLUTE_PATH [--sdk-container ID] (host); apply is blocked.'; return ;;
+        list|add|plan|verify) ;; *) usage_error 'Unknown migration command' ;;
+    esac
+    if is_help "${1:-}"; then
+        (($#==1)) || usage_error "Help takes no other arguments"
+        case "$action" in
+            list) echo 'SDK: migration list (local EF chain only, --no-connect; not database history)' ;;
+            add) echo 'SDK: migration add NAME (generates source, never applies)' ;;
+            plan) echo 'SDK: migration plan [--output ABSOLUTE_PATH] (idempotent SQL, no database access); both: plan --dry-run (text only)' ;;
+            verify) echo 'Host: migration verify --backup ABSOLUTE_PATH [--sdk-container ID]; protected existing archive outside checkout, isolated restore/SQL rehearsal; no development DB access' ;;
+        esac; return
+    fi
+    case "$action" in
+        list) (($#==0)) || usage_error 'migration list takes no options'; require_sdk; cd -- "$backend_dir"; exec dotnet ef migrations list --no-connect --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api ;;
+        add)
+            (($#==1)) && [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || usage_error 'Supply one migration name (letters, digits, underscores)'
+            require_sdk; cd -- "$backend_dir"; exec dotnet ef migrations add "$1" --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api ;;
+        plan) migration_plan "$@" ;;
+        verify) migration_verify "$@" ;;
+    esac
+}
+migration_plan() {
+    if [[ "${1:-}" == --dry-run ]]; then
+        (($#==1)) || usage_error '--dry-run takes no other options'
+        echo 'Plan: generate local EF idempotent SQL; verify restores a supplied protected dump to disposable PostgreSQL, applies the SQL there and compares three table counts/history. Live apply is blocked. No action taken.'; return
+    fi
+    local output=''
+    if (($#)); then [[ "$1" == --output && $# == 2 && "$2" == /* ]] || usage_error 'plan expects --output ABSOLUTE_PATH'; output="$2"; fi
+    require_sdk; umask 077
+    if [[ -z "$output" ]]; then output="$(mktemp -d /tmp/blacksmith-migration-plan.XXXXXXXX)/migrations.sql"; fi
+    [[ ! -e "$output" && ! -L "$output" ]] || fail 'Refusing to overwrite existing plan output.'
+    (set -o noclobber; : > "$output") || fail 'Cannot reserve protected plan output.'
+    cd -- "$backend_dir"
+    dotnet ef migrations script --idempotent --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api --output "$output"
+    echo "SQL plan (not applied): $output"
+}
+migration_verify() {
+    local backup='' query='SELECT (SELECT count(*) FROM public.designs), (SELECT count(*) FROM public.resources), (SELECT count(*) FROM public.resource_types);'
+    cache_sdk=''
+    while (($#)); do
+        case "$1" in
+            --backup|--sdk-container) (($#>=2)) || usage_error "Missing value for $1"; if [[ "$1" == --backup ]]; then backup="$2"; else cache_sdk="$2"; fi; shift 2 ;;
+            *) usage_error "Unknown verify option" ;;
+        esac
+    done
+    [[ "$backup" == /* && -f "$backup" && ! -L "$backup" && -s "$backup" ]] || fail 'Supply a nonempty, regular external backup with --backup ABSOLUTE_PATH.'
+    need stat
+    local parent mode
+    parent="$(cd -- "$(dirname -- "$backup")" && pwd -P)"; backup="$parent/$(basename -- "$backup")"
+    [[ "$backup" != "$repo_dir/"* ]] || fail 'Backup must be outside the checkout.'
+    mode="$(stat -c %a "$backup")"
+    (( (8#$mode & 077) == 0 )) || fail 'Backup must deny group/other access (for example chmod 600).'
+    prepare_isolation
+    check_target
+    echo 'Rehearsal target: new owned PostgreSQL 16 instance, database blacksmith_rehearsal; no live target selected.'
+    docker exec "$pg_container" createdb -U blacksmith_test blacksmith_rehearsal
+    docker exec -i "$pg_container" pg_restore --list < "$backup" > "$run_dir/archive-list.txt" 2> "$run_dir/restore-errors.log" || fail 'Archive listing failed; see protected artifacts.'
+    docker exec -i "$pg_container" pg_restore --exit-on-error --no-owner --no-privileges -U blacksmith_test -d blacksmith_rehearsal < "$backup" > "$run_dir/restore.log" 2>&1 || fail 'Disposable restore failed; see protected artifacts.'
+    docker exec "$pg_container" psql -X -At -U blacksmith_test -d blacksmith_rehearsal -c "$query" > "$run_dir/counts-before.txt" 2> "$run_dir/count-errors.log" || fail 'Backup must contain designs/resources/resource_types; see protected artifacts.'
+    sdk_exec dotnet ef migrations script --idempotent --project src/Blacksmith.Infrastructure --startup-project src/CloudServices.Api --output /workspaces/backend/migrations.sql > "$run_dir/ef.log" 2>&1 || fail 'SQL generation failed; see protected artifacts.'
+    docker exec -i "$pg_container" psql -X -v ON_ERROR_STOP=1 -U blacksmith_test -d blacksmith_rehearsal < "$run_dir/backend/migrations.sql" > "$run_dir/migration.log" 2>&1 || fail 'Rehearsal SQL failed; see protected artifacts (no live rollback implied).'
+    docker exec "$pg_container" psql -X -At -U blacksmith_test -d blacksmith_rehearsal -c "$query" > "$run_dir/counts-after.txt"
+    docker exec "$pg_container" psql -X -At -U blacksmith_test -d blacksmith_rehearsal -c 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"' > "$run_dir/history.txt"
+    cmp -s "$run_dir/counts-before.txt" "$run_dir/counts-after.txt" || fail 'Rehearsal changed the three baseline table counts; inspect protected artifacts.'
+    [[ -s "$run_dir/history.txt" ]] || fail 'No migration history found after rehearsal.'
+    echo 'Rehearsal succeeded: three table counts preserved; history recorded. This does not prove live safety or complete data preservation.'
+}
+main() {
+    local cmd="${1:-help}"; (($#)) && shift
+    case "$cmd" in
+        help|--help|-h) if (($#>0)); then (($#==1)) && is_help "$1" || usage_error 'help takes no arguments'; fi; help ;;
+        doctor) doctor "$@" ;;
+        setup|restore|build) daily "$cmd" "$@" ;;
+        run) run_api "$@" ;;
+        test) if [[ "${1:-}" == postgres ]]; then shift; postgres_test "$@"; else daily test "$@"; fi ;;
+        db) db_command "$@" ;;
+        migration) migration "$@" ;;
+        *) usage_error "Unknown command" ;;
+    esac
+}
+main "$@"

@@ -225,8 +225,11 @@ Blacksmith provides frontend and backend **VS Code Dev Container** configuration
 
 The standalone .NET 8 SDK devcontainer joins the PostgreSQL/pgAdmin Compose network
 and forwards API port 5100 locally. Setup installs/verifies gcloud and restores
-.NET dependencies without authenticating. Credentials are optional for startup;
-deployment settings and database/schema preparation remain developer-controlled.
+.NET dependencies without authenticating. The existing external ADC source file
+is required to create the devcontainer; valid cloud credentials are not needed
+for compilation or non-cloud application operations. Use `blacksmith` in new SDK
+terminals, or `./backend/scripts/blacksmith` on the host for host commands.
+Deployment settings and database/schema preparation remain developer-controlled.
 
 Follow [backend setup and migration instructions](backend/README.md#local-development-and-database-migrations)
 for exact paths, environment keys, Compose services, startup and health checks.

@@ -39,5 +39,8 @@
     "features": {},
     "mounts": [
         "type=bind,source=${localEnv:HOME}/.config/blacksmith/gcp-service-account.json,target=/run/secrets/blacksmith/gcp-service-account.json,readonly"
-    ]
+    ],
+    "remoteEnv": {
+        "PATH": "/workspaces/backend/scripts:${containerEnv:PATH}"
+    }
 }
