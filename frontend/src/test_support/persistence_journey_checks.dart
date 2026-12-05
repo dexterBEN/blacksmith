@@ -415,7 +415,7 @@ void afterStartup() {
                 .every((e) => _cube(scene, e.key).getInstanceId() == e.value),
             'Repeated Open must not duplicate or rebuild unchanged cubes.');
         await _select(scene);
-        await _choose(scene, Workspace3D.catalog, ResourceKind.computeEngine);
+        await _checkPersistedReplacementDenied(scene, cubit, grid);
         _check(
             grid.state.tiles[_position] == ResourceKind.cloudStorage &&
                 cubit.state.saved,
@@ -466,6 +466,107 @@ void afterStartup() {
       tree.quit(exitCode: 1);
     }
   });
+}
+
+/// A denied action must stay in the modal, unlike a successful `_choose`.
+Future<void> _checkPersistedReplacementDenied(
+    Node scene, DesignCubit cubit, IsomapGridBloc grid) async {
+  final beforeGrid = grid.state;
+  final beforeDesign = cubit.state;
+  final beforeResource = beforeGrid.resources[_position]!;
+  final nodes = {
+    for (final position in beforeGrid.resources.keys)
+      position: _cube(scene, position).getInstanceId()
+  };
+  final writes = (
+    _designClient.posts,
+    _designClient.puts,
+    _resourceClient.posts,
+    _resourceClient.puts
+  );
+  final cloudCalls = (_cloud.calls, _cloudClient.calls);
+  _check(
+      beforeGrid.selected == _position &&
+          beforeResource.id != null &&
+          beforeResource.kind == ResourceKind.cloudStorage &&
+          beforeResource.configuration != null &&
+          beforeDesign.saved,
+      'The denied replacement starts on the selected, saved Cloud Storage resource.');
+
+  Button choice(ResourceKind kind) => scene.getNodeT<Button>(
+      '${Workspace3D.catalog}/${resourceVisuals3D[kind]!.buttonName}')!;
+  final overlay = scene.getNodeT<Control>(Workspace3D.resourceOverlay)!;
+  final confirm = scene.getNodeT<Button>(Workspace3D.resourceConfirm)!;
+  void checkUnchanged() {
+    final resource = grid.state.resources[_position]!;
+    _check(
+        resource.id == beforeResource.id &&
+            resource.kind == beforeResource.kind &&
+            resource.configuration == beforeResource.configuration &&
+            resource.revision == beforeResource.revision &&
+            grid.state == beforeGrid,
+        'Denied replacement preserves identity, kind, canonical configuration, revision and the entire grid.');
+    _check(
+        cubit.state == beforeDesign &&
+            cubit.state.saved &&
+            cubit.state.configurationDraft == null,
+        'Denied replacement does not change Design state or create a configuration draft.');
+    _check(
+        nodes.entries.every(
+            (entry) => _cube(scene, entry.key).getInstanceId() == entry.value),
+        'Denied replacement preserves every rendered resource instance.');
+    _check(
+        writes ==
+                (
+                  _designClient.posts,
+                  _designClient.puts,
+                  _resourceClient.posts,
+                  _resourceClient.puts
+                ) &&
+            cloudCalls == (_cloud.calls, _cloudClient.calls),
+        'Denied replacement issues no persistence write or cloud operation.');
+  }
+
+  await openWorkspaceAction(scene, Workspace3D.libraryToggle);
+  await _settle(scene);
+  _check(overlay.isVisibleInTree(),
+      'Resources opens for the selected persisted resource.');
+  _check(!choice(ResourceKind.cloudStorage).isDisabled(),
+      'The existing Cloud Storage kind remains available for configuration.');
+  for (final kind in resourceVisuals3D.keys
+      .where((kind) => kind != ResourceKind.cloudStorage)) {
+    _check(choice(kind).isDisabled(),
+        'The incompatible ${kind.name} kind must be disabled.');
+  }
+  _check(confirm.isDisabled(), 'Place Resource starts disabled.');
+  checkUnchanged();
+  for (final kind in resourceVisuals3D.keys
+      .where((kind) => kind != ResourceKind.cloudStorage)) {
+    await _click(scene, choice(kind).getGlobalRect().getCenter());
+    _check(
+        overlay.isVisibleInTree() &&
+            confirm.isDisabled() &&
+            resourceVisuals3D.keys.every((kind) => !choice(kind).isPressed()),
+        'Clicking disabled ${kind.name} neither selects a replacement draft nor enables confirmation or closes Resources.');
+    checkUnchanged();
+  }
+  await _click(scene, confirm.getGlobalRect().getCenter());
+  _check(overlay.isVisibleInTree() && confirm.isDisabled(),
+      'Clicking disabled Place Resource leaves Resources open.');
+  checkUnchanged();
+  await _capture(scene, 'persisted_replacement_denied.png');
+  await _click(
+      scene,
+      scene
+          .getNodeT<Button>(Workspace3D.resourceCancel)!
+          .getGlobalRect()
+          .getCenter());
+  _check(!overlay.isVisibleInTree(),
+      'Explicit Cancel closes Resources after the denied interaction.');
+  checkUnchanged();
+  GD.print(Variant('BLACKSMITH_PERSISTENCE_REPLACEMENT_DENIED_PASSED '
+      'ui=true incompatible_kinds=3 identity=true configuration=true '
+      'revision=true nodes=true saved=true writes=0 cloud_calls=0 cancel=true'));
 }
 
 Future<void> _open(Node scene, DesignCubit cubit, String id) async {
