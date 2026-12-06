@@ -1,6 +1,6 @@
 [gd_scene load_steps=8 format=3 uid="uid://d0nh6ysxiiuyd"]
 
-[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/isometric_3d_grid.dart" id="1_script"]
+[ext_resource type="Script" uid="uid://hsjahmwjomrh" path="res://src/lib/presentation/editor_3d/isometric_3d_grid.dart" id="1_script"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/surface_reflection.tscn" id="2_reflection"]
 [ext_resource type="Material" path="res://scenes/isometric_3d/backdrop_material.tres" id="3_backdrop"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/workspace_controls.tscn" id="4_workspace"]
