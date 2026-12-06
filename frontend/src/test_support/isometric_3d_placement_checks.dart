@@ -3,14 +3,14 @@
 import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
-import '../lib/prototypes/isometric_3d/resource_visuals_3d.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/resource_visuals_3d.dart';
 import 'isometric_3d_framing_checks.dart';
 
 /// Real native input and scene ownership checks, using the shared local BLoC.
@@ -163,7 +163,7 @@ Future<Node> check3DPlacement(SceneTree tree, IsomapGridBloc bloc,
   bloc.add(const TileClicked(compute));
   await _pause();
   _check(listeners() == 0, 'No callbacks survive scene exit.');
-  _check(tree.changeSceneToFile('res://scenes/isometric_3d.tscn') == GDError.ok,
+  _check(tree.changeSceneToFile('res://main.tscn') == GDError.ok,
       'Reload the same scene.');
   for (var i = 0; tree.getCurrentScene() == null && i < 80; i++) {
     await _pause();

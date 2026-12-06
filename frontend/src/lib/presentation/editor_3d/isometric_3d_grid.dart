@@ -106,7 +106,7 @@ class Isometric3DGrid extends Node3D {
     Workspace3D.viewport(this).sizeChanged.connect(this, _fitCamera);
     // The isolated launcher registers a shared local-only BLoC. When this
     // scene is run by the application, reuse its existing DI registration.
-    // If DI is unavailable, own a local diagnostic BLoC, as AppRoot does.
+    // If DI is unavailable, own a local diagnostic BLoC.
     try {
       if (di.sl.isRegistered<IsomapGridBloc>()) {
         _bloc = di.sl<IsomapGridBloc>();

@@ -1,0 +1,245 @@
+[
+  {
+    "name": "analysis",
+    "command": [
+      "/usr/lib/dart/bin/dart",
+      "--suppress-analytics",
+      "analyze"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend/src",
+    "exit_code": 0,
+    "seconds": 6.295,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/analysis"
+  },
+  {
+    "name": "dart-tests",
+    "command": [
+      "/usr/lib/dart/bin/dart",
+      "--suppress-analytics",
+      "test",
+      "--reporter",
+      "expanded"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend/src",
+    "exit_code": 0,
+    "seconds": 37.904,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/dart-tests"
+  },
+  {
+    "name": "python-tests",
+    "command": [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "scripts/tests",
+      "-p",
+      "test_*.py"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 9.842,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/python-tests"
+  },
+  {
+    "name": "tracked-cubes",
+    "command": [
+      "python3",
+      "frontend/scripts/check_resource_cubes.py",
+      "--require-tracked"
+    ],
+    "cwd": "/home/dexter/Documents/isometric_map_test/blacksmith",
+    "exit_code": 0,
+    "seconds": 0.289,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/tracked-cubes"
+  },
+  {
+    "name": "headless",
+    "command": [
+      "python3",
+      "scripts/preview/run-isometric-3d.py",
+      "--headless",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/headless"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 547.278,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/headless"
+  },
+  {
+    "name": "application",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/application"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 1981.26,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/application"
+  },
+  {
+    "name": "empty",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--empty-workspace",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/empty"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": -15,
+    "seconds": 1105.622,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/empty-interrupted-probe",
+    "classification": "interrupted_before_Dart_graphics_probe_wait"
+  },
+  {
+    "name": "empty",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--empty-workspace",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/empty"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 1135.893,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/empty"
+  },
+  {
+    "name": "browser",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--design-browser",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/browser"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 1,
+    "seconds": 511.432,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/browser-first-failure",
+    "classification": "actual_focus_scrolling_assertion_failure"
+  },
+  {
+    "name": "browser",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--design-browser",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/browser"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 563.227,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/browser"
+  },
+  {
+    "name": "modal",
+    "command": [
+      "python3",
+      "scripts/preview/run-isometric-3d.py",
+      "--resources-modal",
+      "--check",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/modal"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 207.166,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/modal"
+  },
+  {
+    "name": "cubes",
+    "command": [
+      "python3",
+      "scripts/preview/preview-resource-cubes.py",
+      "--check",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/cubes"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 47.317,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/cubes"
+  },
+  {
+    "name": "toolbar",
+    "command": [
+      "python3",
+      "scripts/preview/run-isometric-3d.py",
+      "--toolbar-overlay",
+      "--check",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/toolbar"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 300.148,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/toolbar"
+  },
+  {
+    "name": "persistence",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--persistence",
+      "http://172.19.0.3:5144",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/persistence"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 773.01,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/persistence"
+  },
+  {
+    "name": "deployment",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--deployment",
+      "http://172.19.0.3:5148",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/validation/deployment"
+    ],
+    "cwd": "/tmp/blacksmith-issue92-pfeu7eeu/after/frontend",
+    "exit_code": 0,
+    "seconds": 1361.281,
+    "output": "/tmp/blacksmith-issue92-pfeu7eeu/validation/deployment"
+  }
+]

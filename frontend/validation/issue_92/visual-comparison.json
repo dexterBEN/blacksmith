@@ -1,0 +1,86 @@
+[
+  {
+    "suite": "empty",
+    "width": 1600,
+    "height": 900,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "suite": "empty",
+    "width": 1152,
+    "height": 648,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "suite": "empty",
+    "width": 960,
+    "height": 640,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "suite": "toolbar",
+    "width": 1600,
+    "height": 900,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "suite": "toolbar",
+    "width": 1152,
+    "height": 648,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "suite": "toolbar",
+    "width": 960,
+    "height": 640,
+    "pixel_identical": true,
+    "different_pixels": 0,
+    "fraction": 0.0,
+    "difference_bbox": null,
+    "mean_absolute_rgb_difference": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+]

@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 import 'package:blacksmith_front/domain/models/resource_kind.dart';
-import 'package:blacksmith_front/prototypes/isometric_3d/resource_visuals_3d.dart';
+import 'package:blacksmith_front/presentation/editor_3d/resource_visuals_3d.dart';
 
 void main() {
   test('four local GCP identities map to the four existing native cube scenes',

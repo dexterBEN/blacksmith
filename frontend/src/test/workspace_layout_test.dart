@@ -1,4 +1,4 @@
-import 'package:blacksmith_front/prototypes/isometric_3d/workspace_layout.dart';
+import 'package:blacksmith_front/presentation/editor_3d/workspace_layout.dart';
 import 'package:test/test.dart';
 
 void main() {

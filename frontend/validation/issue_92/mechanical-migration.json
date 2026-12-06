@@ -1,0 +1,12 @@
+{
+  "resource_palette_3d.dart": true,
+  "grid_layout.dart": true,
+  "design_browser_3d.dart": true,
+  "isometric_3d_grid.dart": true,
+  "workspace_3d.dart": true,
+  "workspace_layout.dart": true,
+  "resource_picker_draft.dart": true,
+  "resource_visuals_3d.dart": true,
+  "design_editor_3d.dart": true,
+  "resource_configuration_editor_3d.dart": true
+}

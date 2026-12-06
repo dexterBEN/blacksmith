@@ -1,0 +1,14 @@
+{
+  "reference": "before/empty/empty_1152.png",
+  "actual": "after/application/normal_3d.png",
+  "size": [
+    1152,
+    648
+  ],
+  "pixel_identical": true,
+  "mean_absolute_rgb_difference": [
+    0.0,
+    0.0,
+    0.0
+  ]
+}

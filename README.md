@@ -41,7 +41,7 @@ https://github.com/user-attachments/assets/6a8570f7-8b87-4de8-8a9c-fb4c8ad4aaca
 
 | Component | Implementation |
 | --- | --- |
-| Frontend | Godot 4 + Dart (`godot_dart`), default `Isometric3DGrid`, shared `IsomapGridBloc`; legacy 2D `AppRoot`/`IsoMapGrid`/`MenuOverlay` |
+| Frontend | Godot 4 + Dart (`godot_dart`), canonical 3D `main.tscn` / `Isometric3DGrid`, shared `IsomapGridBloc` and `DesignCubit` |
 | HTTP API | ASP.NET Core 8 (`CloudServices.Api`) |
 | Application | `Blacksmith.Application` services, DTOs, and repository interfaces |
 | Domain | `Blacksmith.Domain`: Designs, Resources, catalog, configuration and lifecycle records |
@@ -105,7 +105,7 @@ directory and preserves existing `LD_LIBRARY_PATH` entries. The same script can 
 invoked by its path from any working directory. It performs no build or deployment; prepare
 the existing Dart bindings and native libraries separately as described below.
 
-Normal Godot project startup opens `scenes/isometric_3d.tscn` with a centered
+Normal Godot project startup opens `main.tscn` with a centered
 **No design open** welcome message. The full-window background and toolbar remain
 visible; tiles, resource visuals and Speed Dial are hidden and tile input is blocked.
 Use **New Design** or **Open** to activate a Design through the existing API flow.
@@ -173,20 +173,22 @@ godot --path frontend --editor --import
 # Normal application: actual project settings and production Dart bootstrap.
 godot --path frontend
 
-# Legacy 2D fallback, explicitly launched in its own application process.
+# Explicitly launch the same canonical 3D application scene.
 godot --path frontend res://main.tscn
 
 # Production-bootstrap checks, clean-launch captures and optional Linux tracing.
-python3 frontend/scripts/tests/test-godot.py --application --trace-network --timeout 600 --output /tmp/blacksmith-startup
-frontend/scripts/dev.sh test --empty-workspace --trace-network --timeout 600 --output /tmp/blacksmith-empty
+python3 frontend/scripts/tests/test-godot.py --application --trace-network --timeout 1200 --output /tmp/blacksmith-startup
+frontend/scripts/dev.sh test --empty-workspace --trace-network --timeout 1200 --output /tmp/blacksmith-empty
 
-# Existing detailed 3D and explicit legacy 2D regression fixtures.
-python3 frontend/scripts/preview/run-isometric-3d.py --check --timeout 600 --output /tmp/blacksmith-placement
-python3 frontend/scripts/tests/test-godot.py --timeout 600
+# Detailed 3D selection/placement checks and production startup regression.
+python3 frontend/scripts/preview/run-isometric-3d.py --check --timeout 1200 --output /tmp/blacksmith-placement
+python3 frontend/scripts/tests/test-godot.py --timeout 1200
 ```
 
-Use Godot's **Run Project (F5)** for the default 3D editor. `main.tscn` and its
-two-choice legacy palette remain available; no production 2D/3D switch is added.
+Use Godot's **Run Project (F5)** for the 3D editor in `main.tscn`. Its Dart
+presentation code lives in `src/lib/presentation/editor_3d/`; the superseded 2D
+presentation has been retired. Shared domain models, BLoC/Cubit and repositories
+remain the state and persistence owners.
 The regression tools use temporary projects; normal application startup needs
 neither a fixture nor test environment variables. `--trace-network` requires the
 optional Linux `strace` tool. See [the Dart workflow](frontend/src/README.md) for

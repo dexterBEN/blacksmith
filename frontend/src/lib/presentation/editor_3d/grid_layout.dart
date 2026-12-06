@@ -22,7 +22,7 @@ class GridLayout3D {
 
   /// Inverse mapping on the top-surface footprint. Gaps and outside points
   /// are ignored; tile footprint edges are inclusive. Beveled side faces
-  /// are deliberately not separate picking surfaces in this prototype.
+  /// are deliberately not separate picking surfaces in this editor.
   GridPos? positionAtWorld(double x, double z) {
     if (rows <= 0 || cols <= 0) {
       throw StateError('Grid dimensions must be positive.');

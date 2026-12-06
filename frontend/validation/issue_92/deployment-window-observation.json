@@ -1,0 +1,7 @@
+[
+  {
+    "window": "0xc00005",
+    "pid": 151703,
+    "properties": "_NET_WM_STATE(ATOM) = _NET_WM_STATE_HIDDEN\nWM_STATE(WM_STATE):\n\t\twindow state: Iconic\n\t\ticon window: 0x0\n_NET_WM_NAME(UTF8_STRING) = \"frontend (DEBUG)\"\n"
+  }
+]

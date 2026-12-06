@@ -1,0 +1,92 @@
+[
+  {
+    "file": "before/empty/empty_1600.png",
+    "sha256": "524466adb82b7e04fff4851719bc64ce5999d1a7b3d153fe81dee58cccd22fdb",
+    "width": 1600,
+    "height": 900
+  },
+  {
+    "file": "after/empty/empty_1600.png",
+    "sha256": "524466adb82b7e04fff4851719bc64ce5999d1a7b3d153fe81dee58cccd22fdb",
+    "width": 1600,
+    "height": 900
+  },
+  {
+    "file": "before/empty/empty_1152.png",
+    "sha256": "76b617da60920c26f421609710ffcb908b98ec119a63f1a1548eac21227f7eb1",
+    "width": 1152,
+    "height": 648
+  },
+  {
+    "file": "after/empty/empty_1152.png",
+    "sha256": "76b617da60920c26f421609710ffcb908b98ec119a63f1a1548eac21227f7eb1",
+    "width": 1152,
+    "height": 648
+  },
+  {
+    "file": "before/empty/empty_960.png",
+    "sha256": "804d27fb36fe0c88112791735ccda7dd80cee8dd4aae1bf369cb2386b7c48702",
+    "width": 960,
+    "height": 640
+  },
+  {
+    "file": "after/empty/empty_960.png",
+    "sha256": "804d27fb36fe0c88112791735ccda7dd80cee8dd4aae1bf369cb2386b7c48702",
+    "width": 960,
+    "height": 640
+  },
+  {
+    "file": "before/toolbar/toolbar_1600_workspace.png",
+    "sha256": "a9aaa1ae5d4840f4b77f441a973ec9f72ca9356014bdfa7b7c5a9439feaec9cb",
+    "width": 1600,
+    "height": 900
+  },
+  {
+    "file": "after/toolbar/toolbar_1600_workspace.png",
+    "sha256": "a9aaa1ae5d4840f4b77f441a973ec9f72ca9356014bdfa7b7c5a9439feaec9cb",
+    "width": 1600,
+    "height": 900
+  },
+  {
+    "file": "before/toolbar/toolbar_1152_workspace.png",
+    "sha256": "b6f18429a585b4d8cb489b3027da8342752dc22663440006d730c46d53240caa",
+    "width": 1152,
+    "height": 648
+  },
+  {
+    "file": "after/toolbar/toolbar_1152_workspace.png",
+    "sha256": "b6f18429a585b4d8cb489b3027da8342752dc22663440006d730c46d53240caa",
+    "width": 1152,
+    "height": 648
+  },
+  {
+    "file": "before/toolbar/toolbar_960_workspace.png",
+    "sha256": "a62c680d2fa448c89a9a475f000b89f11119a9ef46c6079004a26ae5041b4cb4",
+    "width": 960,
+    "height": 640
+  },
+  {
+    "file": "after/toolbar/toolbar_960_workspace.png",
+    "sha256": "a62c680d2fa448c89a9a475f000b89f11119a9ef46c6079004a26ae5041b4cb4",
+    "width": 960,
+    "height": 640
+  },
+  {
+    "file": "after/persistence/persisted_replacement_denied.png",
+    "sha256": "d6e5600e60e16423cda58ff3cd0a8aa71cf9170597d11b174affc5c4ad760e60",
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "file": "after/cubes/resource_cubes.png",
+    "sha256": "e4e579482af7595a5730fe3964e384c590bdb8db79516f237f3e0aa17b54333a",
+    "width": 1152,
+    "height": 648
+  },
+  {
+    "file": "after/application/normal_3d.png",
+    "sha256": "76b617da60920c26f421609710ffcb908b98ec119a63f1a1548eac21227f7eb1",
+    "width": 1152,
+    "height": 648
+  }
+]

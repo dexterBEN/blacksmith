@@ -1,0 +1,32 @@
+[
+  {
+    "name": "empty",
+    "command": [
+      "python3",
+      "scripts/tests/test-godot.py",
+      "--empty-workspace",
+      "--trace-network",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/baseline/empty"
+    ],
+    "exit_code": 0,
+    "seconds": 541.6315698820001
+  },
+  {
+    "name": "toolbar",
+    "command": [
+      "python3",
+      "scripts/preview/run-isometric-3d.py",
+      "--toolbar-overlay",
+      "--check",
+      "--timeout",
+      "1200",
+      "--output",
+      "/tmp/blacksmith-issue92-pfeu7eeu/baseline/toolbar"
+    ],
+    "exit_code": 0,
+    "seconds": 318.79602546800015
+  }
+]

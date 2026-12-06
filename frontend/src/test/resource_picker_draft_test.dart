@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:blacksmith_front/domain/models/grid_position.dart';
 import 'package:blacksmith_front/domain/models/resource_kind.dart';
-import 'package:blacksmith_front/prototypes/isometric_3d/resource_picker_draft.dart';
+import 'package:blacksmith_front/presentation/editor_3d/resource_picker_draft.dart';
 import 'package:test/test.dart';
 
 void main() {

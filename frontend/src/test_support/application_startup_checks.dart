@@ -4,7 +4,7 @@ import 'dart:async' as async;
 import 'package:bloc/bloc.dart' as bloc_core;
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
 import '../lib/data/repositories/cloud_storage_repository.dart';
@@ -18,8 +18,8 @@ import '../lib/domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
-import '../lib/prototypes/isometric_3d/resource_visuals_3d.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/resource_visuals_3d.dart';
 import 'isometric_3d_framing_checks.dart';
 import 'workspace_checks.dart';
 
@@ -125,7 +125,7 @@ void afterStartup() {
       var scene = tree.getCurrentScene()!;
       _check(
           scene is Node3D &&
-              scene.getSceneFilePath() == 'res://scenes/isometric_3d.tscn',
+              scene.getSceneFilePath() == 'res://main.tscn',
           'The unchanged project setting must start the existing 3D editor.');
       final bloc = di.sl<IsomapGridBloc>();
       _check(

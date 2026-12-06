@@ -7,7 +7,10 @@ For the supported host and DevContainer commands, see the
 `main.dart` is the normal Godot/Dart entry point. It registers the existing script
 resolver for editor/runtime use and initializes the shared GetIt services only
 during application execution. The default Godot scene is
-`res://scenes/isometric_3d.tscn`; `res://main.tscn` is the explicit legacy 2D scene.
+`res://main.tscn`, the canonical 3D application scene. Its root remains
+`Isometric3DGrid` (`Node3D`), backed by `lib/presentation/editor_3d/`.
+The superseded 2D presentation and former prototype entry scene are retired;
+the active sub-scenes and materials remain under `scenes/isometric_3d/`.
 
 With the existing compatible Godot 4.4 / Dart / `godot_dart` native artifacts
 already installed, run from this directory. Validation on this VM uses Dart
@@ -24,11 +27,10 @@ export PUB_CACHE="${PUB_CACHE:-$PWD/../.pub-cache}"
 
 Use the locked package versions; no dependency upgrade is required. Code generation
 uses the corresponding compatible Dart binary on other platforms. It
-recreates `lib/app_root.g.dart`, `lib/isomap_grid.g.dart`,
-`lib/menu_overlay.g.dart`, `lib/prototypes/isometric_3d/isometric_3d_grid.g.dart`
-and the script resolver `godot_dart_scripts.g.dart`. The four part files are ignored
+recreates `lib/presentation/editor_3d/isometric_3d_grid.g.dart`
+and the script resolver `godot_dart_scripts.g.dart`. The part file is ignored
 build output, not hand-written prerequisites to copy from another working tree.
-The existing tracked resolver includes both editor scenes and must stay aligned
+The tracked resolver registers the permanent 3D root and must stay aligned
 with script registrations. Regenerate after adding/changing Godot script methods.
 
 Launch from the repository root:
@@ -141,7 +143,7 @@ From the repository root, with the same native prerequisites as the other tests:
 
 ```bash
 # UI regression with controlled responses; no actual HTTP connections.
-python3 frontend/scripts/tests/test-godot.py --design --trace-network --timeout 600 --output /tmp/blacksmith-design-ui
+python3 frontend/scripts/tests/test-godot.py --design --trace-network --timeout 1200 --output /tmp/blacksmith-design-ui
 
 # Start the unchanged API in the existing backend Dev Container against a NEW
 # disposable database (existing cached dependencies/database access required).
@@ -149,7 +151,7 @@ python3 frontend/scripts/fixtures/start-design-test-backend.py CONTAINER_ID --po
 # Keep this running; note the printed RUN_PATH and the container's reachable IP.
 
 # Sends one real POST then GET; writes only to the dedicated database above.
-python3 frontend/scripts/tests/test-godot.py --design --design-live http://CONTAINER_IP:5139 --timeout 600 --output /tmp/blacksmith-design-live
+python3 frontend/scripts/tests/test-godot.py --design --design-live http://CONTAINER_IP:5139 --timeout 1200 --output /tmp/blacksmith-design-live
 # Use id/name from /tmp/blacksmith-design-live/design_result.json:
 python3 frontend/scripts/fixtures/start-design-test-backend.py CONTAINER_ID --verify RUN_PATH DESIGN_ID 'DESIGN_NAME'
 # Stop only this test API and drop only its generated database, including the
@@ -191,7 +193,7 @@ Opening locks duplicate actions and uses the existing canonical Design/resource
 load. Failure preserves the current grid and keeps the browser available for retry.
 The internal ID-based application entry point remains for compatibility, while
 the normal UI has no ID input. The native regression fixture is available through
-`../scripts/dev.sh test --design-browser --trace-network --timeout 600 --output /tmp/blacksmith-browser`.
+`../scripts/dev.sh test --design-browser --trace-network --timeout 1200 --output /tmp/blacksmith-browser`.
 
 Cloud Storage now requires an active Design. Selecting an empty tile and either
 Cloud Storage palette entry opens one native scrollable JSON editor. Save configuration
@@ -211,7 +213,7 @@ read-only Check Save; closing the form retains the shared header recovery guard.
 Save does not create a bucket, check GCP availability or contact Google APIs.
 
 Header Save skips already confirmed configured rows. Its metadata-only POST remains
-for legacy local unconfigured snapshots (including the unchanged 2D domain events).
+for legacy local unconfigured snapshots (using the unchanged shared domain events).
 Other resource kinds keep local placement; Cloud Storage requires an empty or
 Cloud Storage tile and does not silently replace a different local kind. Open
 restores configured and unconfigured resources after validating the entire result.
@@ -237,8 +239,8 @@ migrations and sets an unusable GCP credential path for its API process. With th
 backend running, use its numeric container IP and test port:
 
 ```bash
-python3 frontend/scripts/tests/test-godot.py --persistence http://CONTAINER_IP:5144 --persistence-phase save --trace-network --timeout 600 --output /tmp/blacksmith-persistence
-python3 frontend/scripts/tests/test-godot.py --persistence http://CONTAINER_IP:5144 --persistence-phase open --trace-network --timeout 600 --output /tmp/blacksmith-persistence
+python3 frontend/scripts/tests/test-godot.py --persistence http://CONTAINER_IP:5144 --persistence-phase save --trace-network --timeout 1200 --output /tmp/blacksmith-persistence
+python3 frontend/scripts/tests/test-godot.py --persistence http://CONTAINER_IP:5144 --persistence-phase open --trace-network --timeout 1200 --output /tmp/blacksmith-persistence
 ```
 
 Run from the repository root (unlike the Dart commands above). This native test

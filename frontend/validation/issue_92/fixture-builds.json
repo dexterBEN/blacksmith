@@ -1,0 +1,22 @@
+{
+  "persistence": [
+    "Build succeeded.",
+    "0 Warning(s)",
+    "0 Error(s)",
+    "Build succeeded.",
+    "0 Warning(s)",
+    "0 Error(s)",
+    "BLACKSMITH_DESIGN_BACKEND_STARTED database=blacksmith_front_smoke_8507431bad8d45e1bbd8a87770acf60b port=5144",
+    "BLACKSMITH_DESIGN_BACKEND_CLEANED database=blacksmith_front_smoke_8507431bad8d45e1bbd8a87770acf60b"
+  ],
+  "deployment": [
+    "Build succeeded.",
+    "0 Warning(s)",
+    "0 Error(s)",
+    "Build succeeded.",
+    "0 Warning(s)",
+    "0 Error(s)",
+    "BLACKSMITH_DEPLOYMENT_BACKEND_STARTED database=blacksmith_front_smoke_44694e4dd717436bac359522649649ab port=5148 provider=fake",
+    "BLACKSMITH_DEPLOYMENT_BACKEND_CLEANED database=blacksmith_front_smoke_44694e4dd717436bac359522649649ab"
+  ]
+}

@@ -58,7 +58,7 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / relative, destination)
 
-    for relative in ['godot_dart.gdextension', 'godot_dart/logo_dart.svg',
+    for relative in ['main.tscn', 'godot_dart.gdextension', 'godot_dart/logo_dart.svg',
                      'libgodot_dart.so', 'libdart_dll.so', 'icon.svg',
                      'src/pubspec.yaml', 'src/pubspec.lock',
                      'src/.dart_tool/package_config.json',
@@ -84,10 +84,6 @@ def main():
     config = (source / 'project.godot').read_text()
     config = config.replace('config/name="frontend"',
                             'config/name="Blacksmith — Interactive 3D Grid"')
-    config = '\n'.join(
-        'run/main_scene="res://scenes/isometric_3d.tscn"'
-        if line.startswith('run/main_scene=') else line
-        for line in config.splitlines())
     (project / 'project.godot').write_text(config)
     (project / 'src/main.dart').write_text(
         "import 'test_support/isometric_3d_main.dart' as preview;\n"

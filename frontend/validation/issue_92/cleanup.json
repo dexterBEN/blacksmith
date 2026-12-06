@@ -1,0 +1,18 @@
+{
+  "owned_resources_removed": true,
+  "preexisting_containers_unchanged": true,
+  "fixture_launchers": [
+    {
+      "run": "/tmp/blacksmith-design-backend-vv708ygp",
+      "stop_exit_code": 0,
+      "launcher_exit_code": 0,
+      "remaining_databases": []
+    },
+    {
+      "run": "/tmp/blacksmith-design-backend-1q7__4ag",
+      "stop_exit_code": 0,
+      "launcher_exit_code": 0,
+      "remaining_databases": []
+    }
+  ]
+}
