@@ -3,13 +3,13 @@
 import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
-import '../lib/prototypes/isometric_3d/workspace_layout.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_layout.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
-import '../lib/prototypes/isometric_3d/resource_visuals_3d.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/resource_visuals_3d.dart';
 
 /// Assert actual native projections against the actual panel, not the fitting
 /// formula. Also reserve hypothetical cubes on every tile of an empty board.

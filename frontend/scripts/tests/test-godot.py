@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate application startup or legacy 2D in an isolated temporary project.
+"""Validate the canonical 3D application in an isolated temporary project.
 
 Requires generated Dart bindings, pub get, Godot 4.4 and the existing Linux
 native libraries. --application also runs the unchanged production entrypoint.
@@ -30,7 +30,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=300,
                         help='Maximum seconds per Godot process (cold Dart compilation can be slow).')
     parser.add_argument('--application', action='store_true',
-                        help='Validate production bootstrap/default 3D, then capture clean 3D and explicit 2D launches.')
+                        help='Validate production bootstrap/default 3D, then capture default and explicit main.tscn launches (the default mode).')
     parser.add_argument('--design-browser', action='store_true',
                         help='Validate the Open Design browser with controlled metadata HTTP, lifecycle and native screenshots.')
     parser.add_argument('--empty-workspace', action='store_true',
@@ -52,6 +52,9 @@ def main():
     parser.add_argument('--local-editor', action='store_true',
                         help='For a deployment fixture, import with the real host run_local.sh launcher before the player cycles (no deployment token required).')
     args = parser.parse_args()
+    if not any([args.application, args.design_browser, args.empty_workspace,
+                args.design, args.persistence, args.deployment]):
+        args.application = True
     if sum(bool(mode) for mode in [args.design, args.application, args.design_browser, args.empty_workspace, args.persistence, args.deployment]) > 1:
         parser.error('Choose one application, design-browser, empty-workspace, design, persistence or deployment mode.')
     if args.design_live and not args.design:
@@ -95,7 +98,6 @@ def main():
         copy(relative, native)
     for folder, pattern in [('src/lib', '*.dart'),
                             ('src/test_support', '*.dart'),
-                            ('src/assets', '*.png'),
                             ('scenes', '*.tscn'), ('scenes', '*.tres'),
                             ('scenes', '*.gdshader'), ('scenes', '*.svg'),
                             ('scenes', '*.jpeg')]:
@@ -104,10 +106,6 @@ def main():
     shutil.copytree(source / 'assets/models/resource_cubes',
                     project / 'assets/models/resource_cubes',
                     ignore=shutil.ignore_patterns('*.import', '*.uid'))
-    if not args.application and not args.design_browser and not args.empty_workspace and not args.design and not (args.persistence or args.deployment):
-        (project / 'src/main.dart').write_text(
-            "import 'test_support/godot_smoke_main.dart' as smoke;\n"
-            "void main() => smoke.main();\n")
     # Confine Godot's editor/runtime caches; never copy env or credential files.
     env = isolated_environment(project)
     # Clean application launches must not depend on any old fixture environment.
@@ -127,11 +125,9 @@ def main():
     if args.trace_network and not shutil.which('strace'):
         raise RuntimeError('--trace-network requires an installed Linux strace.')
 
-    def run(name, arguments, marker, local=False, headless=True, trace=False, launcher=False):
+    def run(name, arguments, marker, headless=True, trace=False, launcher=False):
         log = output / f'{name}.log'
         run_env = env.copy()
-        if not args.application and not args.design_browser and not args.empty_workspace and not args.design and not (args.persistence or args.deployment):
-            run_env['BLACKSMITH_SMOKE_LOCAL'] = '1' if local else '0'
         command = [args.godot, *(['--headless'] if headless else []),
                    '--path', str(project), *arguments]
         if launcher:
@@ -150,8 +146,7 @@ def main():
         contents = log.read_text(errors='replace')
         if result.returncode or marker not in contents:
             raise RuntimeError(f'{name} failed; inspect {log}')
-        # Legacy headless imports have known Godot 4.4 progress-dialog errors,
-        # but a readiness marker must never conceal a Dart/native exception.
+        # A readiness marker must never conceal a Dart/native exception.
         if any(line.startswith(('ERROR: GodotDart:', 'ERROR: Unhandled exception:',
                                 'SCRIPT ERROR:', 'SHADER ERROR:'))
                for line in contents.splitlines()):
@@ -303,12 +298,17 @@ def main():
         copy('scripts/tests/check-workspace-scene-save.gd')
         configuration = (project / 'project.godot').read_bytes()
         original_main = (project / 'src/main.dart').read_bytes()
-        if b'run/main_scene="res://scenes/isometric_3d.tscn"' not in configuration:
-            raise RuntimeError('The committed project must default to the existing 3D scene.')
+        if b'run/main_scene="res://main.tscn"' not in configuration:
+            raise RuntimeError('The committed project must default to the canonical 3D main.tscn.')
         graphical = ['--display-driver', 'x11', '--rendering-method',
                      'gl_compatibility', '--resolution', '1152x648']
         run('application-import', ['--editor', '--import', *graphical],
             '[main] Dart scripts attached.', headless=False)
+        contents = run('application-editor', ['--editor', 'res://main.tscn',
+            *graphical, '--quit-after', '16'],
+            '[main] Dart scripts attached.', headless=False)
+        if '[main] DI ready & scripts attached' in contents:
+            raise RuntimeError('Editor-hint mode must register scripts without initializing runtime services.')
         # Re-save both real scenes with editor ownership rules. Subsequent
         # native launches use these saved files, so losing the viewport fails
         # here instead of escaping startup-only coverage.
@@ -332,20 +332,21 @@ def main():
             (project / 'src/main.dart').write_bytes(original_main)
             (project / 'src/production_main.dart').unlink()
         # These launches contain no wrapper, autoload observer, fake dependency
-        # or required test variable. Default launch has no scene override; legacy
-        # uses Godot's explicit scene argument, without rewriting project settings.
-        for name, scene, marker, forbidden, image_name in [
-            ('normal', [], 'bloc=shared resources=0', '[AppRoot] Grid and palette ready.', 'normal_3d.png'),
-            ('legacy', ['res://main.tscn'], '[AppRoot] Grid and palette ready.', '[Isometric3DGrid]', 'legacy_2d.png'),
+        # or required test variable. Both normal startup and an explicit canonical
+        # scene argument must use the same production 3D application.
+        for name, scene, image_name in [
+            ('normal', [], 'normal_3d.png'),
+            ('direct', ['res://main.tscn'], 'direct_3d.png'),
         ]:
             assert (project / 'src/main.dart').read_bytes() == original_main
             assert (project / 'project.godot').read_bytes() == configuration
             contents = run(f'application-{name}', [*graphical, *scene,
                 '--write-movie', str(output / f'{name}.png'),
-                '--fixed-fps', '30', '--quit-after', '16'], marker,
+                '--fixed-fps', '30', '--quit-after', '16'],
+                'active_design=false bloc=shared resources=0',
                 headless=False, trace=args.trace_network)
             if ('[main] DI ready & scripts attached' not in contents or
-                    forbidden in contents or 'Using local selection state' in contents or
+                    'Using local selection state' in contents or
                     'Local diagnostic mode' in contents):
                 raise RuntimeError(f'{name} did not use the expected production bootstrap/scene.')
             frames = sorted(output.glob(f'{name}[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].png'))
@@ -353,16 +354,9 @@ def main():
                 raise RuntimeError(f'{name}: expected actual Godot movie-writer frames.')
             shutil.copyfile(frames[-1], output / image_name)
             print(f'Native capture: {output / image_name}', flush=True)
-        print('BLACKSMITH_NORMAL_STARTUP_PASSED default=3D legacy=2D restart_empty=true '
+        print('BLACKSMITH_NORMAL_STARTUP_PASSED default=3D canonical=main.tscn direct=3D restart_empty=true '
               f'network_trace={args.trace_network}', flush=True)
         return
-
-    # Exit zero alone is insufficient: native initialization can fail silently.
-    run('import', ['--editor', '--import'], 'BLACKSMITH_GODOT_FAKE_READY')
-    # The application default is 3D; this fixture explicitly exercises legacy 2D.
-    run('scene', ['res://main.tscn'], 'BLACKSMITH_GODOT_SCENE_PASSED')
-    run('diagnostic', ['res://main.tscn'], 'BLACKSMITH_GODOT_LOCAL_PASSED', local=True)
-
 
 if __name__ == '__main__':
     main()

@@ -4,10 +4,10 @@ import 'dart:async' as async;
 import 'dart:convert';
 import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import '../godot_dart_scripts.g.dart';
 import '../lib/domain/models/grid_position.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
 import 'isometric_3d_framing_checks.dart';
 import 'isometric_3d_selection_checks.dart';
 

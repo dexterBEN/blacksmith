@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
 import '../lib/data/repositories/design_repository.dart';
@@ -16,7 +16,7 @@ import '../lib/domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
 import 'isometric_3d_framing_checks.dart';
 
 final _live = Platform.environment['BLACKSMITH_DESIGN_LIVE'] == '1';

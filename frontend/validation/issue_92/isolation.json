@@ -1,0 +1,28 @@
+{
+  "sdk": {
+    "name": "blacksmith-issue92-pfeu7eeu-sdk",
+    "image": "mcr.microsoft.com/dotnet/sdk:8.0",
+    "image_id": "sha256:1e4f251e60b406e0085b7e4388fcfa2c95cfc86e10bfd0934dd8986e9d1f3195",
+    "mounts": [],
+    "tmpfs": {},
+    "published_ports": {}
+  },
+  "pg": {
+    "name": "blacksmith-issue92-pfeu7eeu-pg",
+    "image": "postgres:16",
+    "image_id": "sha256:275447c94b11b151decd1f29877965301d5a77032037c46de93d990f739f00a9",
+    "mounts": [],
+    "tmpfs": {
+      "/var/lib/postgresql/data": "rw"
+    },
+    "published_ports": {}
+  },
+  "network": {
+    "name": "blacksmith-issue92-pfeu7eeu-net",
+    "internal": true,
+    "labels": {
+      "blacksmith.issue92": "pfeu7eeu"
+    }
+  },
+  "sdk_version": "8.0.426"
+}

@@ -1,0 +1,50 @@
+{
+  "headless": [
+    "BLACKSMITH_ISSUE17_SCENE_PASSED tiles=36 beveled=true shared_mesh=true orthographic=true mapping=true resize=true",
+    "BLACKSMITH_ISSUE17_SELECTION_PASSED centers=36 gaps=true gui=true resize=true reload=true listeners=1 fallback_disposed=true repository_calls=0 http_requests=0",
+    "BLACKSMITH_ISSUE33_PLACEMENT_PASSED kinds=4 replacement=true replay=true removal=true corners=true gui=true freed_nodes=true listeners=1 repository_calls=0 http_requests=0",
+    "BLACKSMITH_ISSUE35_FRAMING_PASSED sizes=6 tile_centers=216 cube_bounds=true palette_clear=true stable=true",
+    "BLACKSMITH_ISSUE73_SPEED_DIAL_PASSED sizes=2 full_width=true upward=true escape=true outside=true no_clickthrough=true selection_preserved=true"
+  ],
+  "application": [
+    "BLACKSMITH_DEFAULT_APPLICATION_PASSED bloc_instances=1 kinds=4 reload=true shutdown=true repository_calls=0 http_requests=0",
+    "BLACKSMITH_DESKTOP_MINIMUM_PASSED minimum=960x640 actual=960x640",
+    "BLACKSMITH_ISSUE73_SPEED_DIAL_PASSED sizes=2 full_width=true upward=true escape=true outside=true no_clickthrough=true selection_preserved=true",
+    "BLACKSMITH_ISSUE77_ACTIONS_PASSED new=true open=true copy=true empty_save_disabled=true dynamic_status=true",
+    "BLACKSMITH_NORMAL_STARTUP_PASSED default=3D canonical=main.tscn direct=3D restart_empty=true network_trace=True",
+    "BLACKSMITH_WORKSPACE_PASSED resources=4 floating=true native_resize=true selection_preserved=true commands_once=true keyboard=true inspector_reopen=true",
+    "BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true"
+  ],
+  "empty": [
+    "BLACKSMITH_ISSUE79_EMPTY_PASSED sizes=3 startup=true lazy_tiles=true create=true idless_active=true open_restored=true cancel=true failure=true pending_hidden=true cleared=true reload=true placement=true inspect=true discard=true no_flash=true http_requests=0",
+    "BLACKSMITH_ISSUE79_NORMAL_PASSED production=true default_scene=true"
+  ],
+  "browser": [
+    "BLACKSMITH_ISSUE81_BROWSER_PASSED sizes=3 loading=true search=true selection=true dates=true empty=true retry=true atomic_open=true failure_preserves=true discard=true paging=125 focus=true backdrop=true stale_response=true http_writes=0 cloud_requests=0"
+  ],
+  "modal": [
+    "BLACKSMITH_ISSUE75_IO_PASSED repository_calls=0 http_requests=0",
+    "BLACKSMITH_ISSUE75_MODAL_PASSED sizes=2 centered=true scrim=true choice_only=true confirmation=true cancel=true escape=true focus_trap=true invalidation=true inspect=true"
+  ],
+  "cubes": [
+    "BLACKSMITH_RESOURCE_CUBES_PASSED rendered=true"
+  ],
+  "toolbar": [
+    "BLACKSMITH_ISSUE73_SPEED_DIAL_PASSED sizes=2 full_width=true upward=true escape=true outside=true no_clickthrough=true selection_preserved=true",
+    "BLACKSMITH_ISSUE75_IO_PASSED repository_calls=0 http_requests=0",
+    "BLACKSMITH_ISSUE75_MODAL_PASSED sizes=2 centered=true scrim=true choice_only=true confirmation=true cancel=true escape=true focus_trap=true invalidation=true inspect=true",
+    "BLACKSMITH_ISSUE77_IO_PASSED repository_calls=0 http_requests=0",
+    "BLACKSMITH_ISSUE77_TOOLBAR_PASSED sizes=3 full_window=true centered=true translucent=true single_row=true status_fallback=true passthrough=true buttons_block=true"
+  ],
+  "persistence": [
+    "BLACKSMITH_PERSISTENCE_OPEN_PASSED real_api=true resources=2 cloud_calls=0 cloud_http=0 pid=145631",
+    "BLACKSMITH_PERSISTENCE_REPLACEMENT_DENIED_PASSED ui=true incompatible_kinds=3 identity=true configuration=true revision=true nodes=true saved=true writes=0 cloud_calls=0 cancel=true",
+    "BLACKSMITH_PERSISTENCE_RESTART_PASSED real_api=true resources=2 cloud_calls=0",
+    "BLACKSMITH_PERSISTENCE_SAVE_PASSED real_api=true resources=2 cloud_calls=0 cloud_http=0 pid=140365"
+  ],
+  "deployment": [
+    "BLACKSMITH_DEPLOYMENT_RESTART_PASSED real_api=true fake_provider=true resources=2",
+    "BLACKSMITH_PERSISTENCE_OPEN_PASSED real_api=true provider=fake pid=165939",
+    "BLACKSMITH_PERSISTENCE_SAVE_PASSED real_api=true provider=fake pid=151703"
+  ]
+}

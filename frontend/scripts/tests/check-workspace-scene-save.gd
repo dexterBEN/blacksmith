@@ -4,7 +4,7 @@ extends SceneTree
 # Run only inside test-godot.py's disposable project. Saving the parent scene
 # used to silently discard children added inside a non-editable scene instance.
 const WORKSPACE = "res://scenes/isometric_3d/workspace_controls.tscn"
-const SCENE = "res://scenes/isometric_3d.tscn"
+const SCENE = "res://main.tscn"
 const CANVAS = "Body/Center/Canvas"
 const DIAL = "Body/Center/SpeedDial"
 

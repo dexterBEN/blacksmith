@@ -1,5 +1,5 @@
 import 'package:blacksmith_front/domain/models/grid_position.dart';
-import 'package:blacksmith_front/prototypes/isometric_3d/grid_layout.dart';
+import 'package:blacksmith_front/presentation/editor_3d/grid_layout.dart';
 import 'package:test/test.dart';
 
 void main() {

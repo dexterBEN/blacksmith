@@ -1,8 +1,8 @@
 // Native GUI input shared by the isolated editor regression fixtures.
 // ignore_for_file: avoid_relative_lib_imports
 import 'package:godot_dart/godot_dart.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
-import '../lib/prototypes/isometric_3d/design_browser_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/design_browser_3d.dart';
 import '../lib/domain/bloc/design/design_cubit.dart';
 import '../lib/domain/models/design_browser_state.dart';
 

@@ -1,0 +1,51 @@
+{
+  "headless": {},
+  "application": {
+    "application-normal.network.log": [],
+    "application-interactions.network.log": [],
+    "workspace-scene-save.network.log": [],
+    "application-direct.network.log": []
+  },
+  "empty": {
+    "empty-interactions.network.log": [],
+    "empty-normal.network.log": []
+  },
+  "browser": {
+    "browser-interactions.network.log": []
+  },
+  "modal": {},
+  "cubes": {},
+  "toolbar": {},
+  "persistence": {
+    "persistence-save.network.log": [
+      "140365 connect(23, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "140365 connect(23, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "140365 connect(24, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "140365 connect(23, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "140365 connect(24, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)"
+    ],
+    "persistence-open-1.network.log": [
+      "145631 connect(23, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "145631 connect(24, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "145631 connect(23, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "145631 connect(24, {sa_family=AF_INET, sin_port=htons(5144), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)"
+    ]
+  },
+  "deployment": {
+    "persistence-save.network.log": [
+      "151703 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(24, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(24, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(25, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "151703 connect(24, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)"
+    ],
+    "persistence-open-1.network.log": [
+      "165939 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "165939 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "165939 connect(23, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)",
+      "165939 connect(24, {sa_family=AF_INET, sin_port=htons(5148), sin_addr=inet_addr(\"172.19.0.3\")}, 16) = -1 EINPROGRESS (Operation now in progress)"
+    ]
+  }
+}

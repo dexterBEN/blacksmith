@@ -1,0 +1,14 @@
+{
+  "preserved_files_unchanged": {
+    "frontend/src/main.dart": true,
+    "frontend/src/lib/core/di/service_locator.dart": true,
+    "frontend/src/lib/core/runtime_shutdown.dart": true,
+    "frontend/src/pubspec.yaml": true,
+    "frontend/src/pubspec.lock": true,
+    "frontend/libdart_dll.so": true,
+    "frontend/libgodot_dart.so": true,
+    "frontend/src/.dart_tool/package_config.json": true
+  },
+  "git_diff_check_exit_code": 0,
+  "migration_review": "MIGRATION_REVIEW_PASSED unit_test_files=19"
+}

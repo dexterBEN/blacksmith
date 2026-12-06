@@ -1,0 +1,19 @@
+{
+  "issue": 92,
+  "branch": "issue_92",
+  "baseline_commit": "0da4e83f33c40a8cacf65152a38efded0985b084",
+  "native_timeout_seconds_per_process": 1200,
+  "source_evidence_root": "/tmp/blacksmith-issue92-pfeu7eeu",
+  "godot": "4.4.stable.official.4c311cbee",
+  "dart": "3.12.2",
+  "python": "3.12.3",
+  "strace": "6.8",
+  "godot_dart": "0.11.0",
+  "godot_dart_build": "0.9.0",
+  "renderer": "Compatibility / OpenGL 4.5 / Mesa 25.2.8 / llvmpipe (LLVM 20.1.2)",
+  "locked_hosted_packages": 75,
+  "native_suites_sequential": true,
+  "screenshot_method": "Native Godot viewport PNGs; copied without editing",
+  "dotnet_sdk": "8.0.426",
+  "completion_status": "All required final checks passed; earlier interruptions/failure retained in results and report"
+}

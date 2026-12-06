@@ -1,0 +1,34 @@
+{
+  "runner_pid": 73057,
+  "driver_pid": 35633,
+  "reason": "Native startup before OpenGL/Dart readiness: Godot parent waiting for a graphics-probe child that remains in futex_wait_queue with unchanged near-zero CPU. Interrupted after observation; not a test assertion failure or a successful validation.",
+  "processes": {
+    "78516": {
+      "state": "S",
+      "wchan": "do_wait",
+      "cpu_ticks": [
+        "187",
+        "3245"
+      ],
+      "threads": 1
+    },
+    "78528": {
+      "state": "S",
+      "wchan": "do_wait",
+      "cpu_ticks": [
+        "134",
+        "3239"
+      ],
+      "threads": 8
+    },
+    "78540": {
+      "state": "S",
+      "wchan": "futex_wait_queue",
+      "cpu_ticks": [
+        "2",
+        "8"
+      ],
+      "threads": 1
+    }
+  }
+}

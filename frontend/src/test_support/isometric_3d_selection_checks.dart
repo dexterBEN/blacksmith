@@ -8,7 +8,7 @@ import 'toolbar_overlay_checks.dart';
 import 'workspace_test_input.dart';
 import 'package:bloc/bloc.dart' as bloc_core;
 import 'package:godot_dart/godot_dart.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
 import '../lib/data/repositories/cloud_storage_repository.dart';
@@ -21,7 +21,7 @@ import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
 import 'isometric_3d_placement_checks.dart';
 
 class _NoNetworkClient extends http.BaseClient {
@@ -397,7 +397,7 @@ class SelectionFixture {
     _bloc.add(const TileClicked(GridPos(2, 3)));
     await _until(() => _bloc.state.selected == const GridPos(2, 3));
 
-    // Exercise AppRoot's established local diagnostic ownership pattern.
+    // Exercise the editor's locally owned diagnostic BLoC lifecycle.
     await di.sl.reset(dispose: false);
     di.sl.registerFactory<IsomapGridBloc>(() => throw StateError(
         'Deliberately unavailable DI for the fallback check.'));
@@ -405,7 +405,7 @@ class SelectionFixture {
     final observer = _LocalBlocObserver();
     bloc_core.Bloc.observer = observer;
     try {
-      tree.changeSceneToFile('res://scenes/isometric_3d.tscn');
+      tree.changeSceneToFile('res://main.tscn');
       await _until(
           () => observer.created != null && tree.getCurrentScene() != null);
       scene = tree.getCurrentScene()!;
@@ -425,7 +425,7 @@ class SelectionFixture {
     }
     await di.sl.reset(dispose: false);
     _register();
-    tree.changeSceneToFile('res://scenes/isometric_3d.tscn');
+    tree.changeSceneToFile('res://main.tscn');
     await _until(() => tree.getCurrentScene() != null && _bloc.listeners == 2);
     await _pause();
     scene = tree.getCurrentScene()!;

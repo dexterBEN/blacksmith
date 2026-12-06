@@ -12,7 +12,7 @@ class IsomapGridState extends Equatable {
   final GridPos? selected;
   final Map<GridPos, PlacedResource> resources;
 
-  /// Derived immutable kind projection retained by the 3D/legacy 2D adapters.
+  /// Derived immutable kind projection consumed by the 3D presentation.
   late final Map<GridPos, ResourceKind> tiles = Map.unmodifiable(
       resources.map((position, resource) => MapEntry(position, resource.kind)));
 

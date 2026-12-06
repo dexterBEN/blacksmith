@@ -1,0 +1,15 @@
+{
+  "source": "before-migration diagnostic copy; added logging only; original assertion retained",
+  "command": [
+    "python3",
+    "scripts/tests/test-godot.py",
+    "--design-browser",
+    "--trace-network",
+    "--timeout",
+    "1200",
+    "--output",
+    "/tmp/blacksmith-issue92-pfeu7eeu/baseline/browser-diagnostic"
+  ],
+  "exit_code": 0,
+  "seconds": 670.6536611310003
+}

@@ -16,9 +16,9 @@ import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/models/design_browser_state.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/persisted_resource.dart';
-import '../lib/prototypes/isometric_3d/design_browser_3d.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/design_browser_3d.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'workspace_test_input.dart';
 import 'isometric_3d_framing_checks.dart';
 

@@ -45,7 +45,7 @@ def main():
     (project / 'tools').mkdir()
     for name in ['resource_cubes_preview.gd', 'generate_resource_cube.gd']:
         shutil.copyfile(source / 'tools' / name, project / 'tools' / name)
-    scene = (source / 'scenes/isometric_3d.tscn').read_text()
+    scene = (source / 'main.tscn').read_text()
     old = next(line for line in scene.splitlines()
                if line.startswith('[ext_resource type="Script"')
                and 'isometric_3d_grid.dart' in line)

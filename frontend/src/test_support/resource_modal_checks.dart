@@ -6,8 +6,8 @@ import '../lib/domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../lib/domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../lib/domain/models/grid_position.dart';
 import '../lib/domain/models/resource_kind.dart';
-import '../lib/prototypes/isometric_3d/grid_layout.dart';
-import '../lib/prototypes/isometric_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/grid_layout.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'workspace_test_input.dart';
 
 Future<void> checkResourceModal(Node scene, IsomapGridBloc bloc,

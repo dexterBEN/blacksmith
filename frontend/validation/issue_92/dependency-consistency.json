@@ -1,0 +1,12 @@
+{
+  "before": {
+    "locked_packages": 75,
+    "mismatches": [],
+    "lock_sha256": "9df8be89ae963e2fe37179cb7cc01116e663fd30103ff79e5d3d9da2623e696a"
+  },
+  "after": {
+    "locked_packages": 75,
+    "mismatches": [],
+    "lock_sha256": "9df8be89ae963e2fe37179cb7cc01116e663fd30103ff79e5d3d9da2623e696a"
+  }
+}
