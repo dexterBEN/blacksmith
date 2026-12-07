@@ -7,11 +7,13 @@ import '../lib/presentation/editor_3d/grid_layout.dart';
 import '../lib/presentation/editor_3d/workspace_3d.dart';
 import 'workspace_test_input.dart';
 import 'isometric_3d_framing_checks.dart';
+import 'speed_dial_component_checks.dart';
 
 Future<void> checkSpeedDial(Node scene, IsomapGridBloc bloc,
     {required int Function() tileEvents,
     required bool capture,
     String? output}) async {
+  await checkSpeedDialComponent(scene);
   final window = scene.getTree()!.getRoot()!;
   final originalSize = window.getSize();
   final originalScale = window.getContentScaleMode();

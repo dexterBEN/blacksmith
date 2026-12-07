@@ -27,6 +27,11 @@ func _initialize():
 				quit(1)
 				return
 			var welcome = scene.get_node_or_null(prefix + "EmptyState")
+			if dial.get_script() == null or dial.get_script().resource_path != "res://src/lib/presentation/editor_3d/speed_dial.dart":
+				push_error("Speed Dial script lost after editor save: " + path)
+				scene.free()
+				quit(1)
+				return
 			var invalid_defaults = dial.visible or not welcome is Control or not welcome.visible
 			if path == SCENE:
 				invalid_defaults = invalid_defaults or scene.get_node("GridRoot").visible or scene.get_node("ResourceRoot").visible

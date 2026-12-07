@@ -1,7 +1,8 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Texture2D" path="res://scenes/isometric_3d/icons/resources.svg" id="1_resources"]
 [ext_resource type="Texture2D" path="res://scenes/isometric_3d/icons/inspect.svg" id="2_inspect"]
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/speed_dial.dart" id="3_script"]
 
 [sub_resource type="StyleBoxFlat" id="Main"]
 bg_color = Color(0.035, 0.28, 0.65, 1)
@@ -73,6 +74,7 @@ tracks/1/keys = {"times": PackedFloat32Array(0, 0.16), "transitions": PackedFloa
 _data = {"expand": SubResource("Expand")}
 
 [node name="SpeedDial" type="Control"]
+script = ExtResource("3_script")
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
