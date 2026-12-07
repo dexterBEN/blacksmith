@@ -5,6 +5,7 @@ import 'package:bloc/bloc.dart' as bloc_core;
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
 import '../lib/presentation/editor_3d/workspace_3d.dart';
+import '../lib/presentation/editor_3d/speed_dial.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
 import '../lib/data/repositories/cloud_storage_repository.dart';
@@ -123,9 +124,7 @@ void afterStartup() {
         ..setFlag(WindowFlags.flagNoFocus, true);
       await _until(() => tree.getCurrentScene() != null);
       var scene = tree.getCurrentScene()!;
-      _check(
-          scene is Node3D &&
-              scene.getSceneFilePath() == 'res://main.tscn',
+      _check(scene is Node3D && scene.getSceneFilePath() == 'res://main.tscn',
           'The unchanged project setting must start the existing 3D editor.');
       final bloc = di.sl<IsomapGridBloc>();
       _check(
@@ -143,6 +142,12 @@ void afterStartup() {
         ..call('notify_mouse_entered');
       _check(bloc.state.selected == null && bloc.state.tiles.isEmpty,
           'A new application starts without selection or saved resources.');
+      final initialDial = scene.getNodeT<SpeedDial>(Workspace3D.speedDial)!;
+      _check(
+          initialDial.isNodeReady() &&
+              !initialDial.isExpanded &&
+              initialDial.getNodeT<Button>('Toggle')!.isDisabled(),
+          'The attached child is ready, collapsed and unavailable without a Design.');
       Future<void> library() async {
         if (!scene.getNodeT<Control>(Workspace3D.sidebar)!.isVisibleInTree()) {
           await openWorkspaceAction(scene, Workspace3D.libraryToggle);
@@ -266,6 +271,7 @@ void afterStartup() {
       checkEditorFraming(scene);
       await select(const GridPos(0, 0));
       final oldScene = scene.getInstanceId();
+      final oldDial = initialDial.getInstanceId();
       final oldCube = _cube(scene, center).getInstanceId();
       _check(
           tree.reloadCurrentScene() == GDError.ok, 'Reload the default scene.');
@@ -278,14 +284,21 @@ void afterStartup() {
           _observer.created.length == 1 &&
               !bloc.isClosed &&
               !GD.isInstanceIdValid(oldScene) &&
+              !GD.isInstanceIdValid(oldDial) &&
               !GD.isInstanceIdValid(oldCube),
           'Scene reload frees old nodes and retains the single shared BLoC.');
       _checkResources(scene, bloc);
+      final reloadedDial = scene.getNodeT<SpeedDial>(Workspace3D.speedDial)!;
+      _check(
+          reloadedDial.isNodeReady() && reloadedDial.getInstanceId() != oldDial,
+          'Reload creates and configures a fresh typed attached component.');
       await select(center);
       await choose(ResourceKind.cloudStorage);
+      final currentDial = reloadedDial.getInstanceId();
       tree.unloadCurrentScene();
       await _pause();
-      _check(!bloc.isClosed, 'Scene exit must not close the runtime BLoC.');
+      _check(!bloc.isClosed && !GD.isInstanceIdValid(currentDial),
+          'Scene exit frees the child without closing the runtime BLoC.');
       bloc.add(const TileClicked(GridPos(0, 0)));
       await _pause();
       // Trigger the actual installed root hook while the VM can still observe
@@ -301,7 +314,7 @@ void afterStartup() {
               _resourceClient.closes == 1,
           'Runtime shutdown closes shared services once, with zero cloud I/O.');
       GD.print(Variant('BLACKSMITH_DEFAULT_APPLICATION_PASSED bloc_instances=1 '
-          'kinds=4 reload=true shutdown=true repository_calls=0 http_requests=0'));
+          'kinds=4 reload=true shutdown=true repository_calls=0 http_requests=0 speed_dial_reload=true'));
       tree.quit();
     } catch (error, stack) {
       GD.print(

@@ -2,11 +2,12 @@
 """Preview the supplied resource cubes on the existing board without Dart/cloud.
 
 The temporary native fixture reuses the current board scene, camera, lights,
-materials, reflection and background. Only its Dart root script is replaced.
+materials, reflection and background. Dart attachments are excluded before import.
 Source application scenes and the issue #27 stash remain untouched.
 """
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,27 @@ def main():
     # This is a distinct fixture, so it must not reuse the source scene UID.
     scene = scene.replace(' uid="uid://d0nh6ysxiiuyd"', '', 1)
     (project / 'scenes/resource_cubes_preview.tscn').write_text(scene)
+    # The workspace is loaded before the native root's _ready can remove it.
+    # Strip the child attachment in the disposable copy, before editor import;
+    # this preview deliberately has neither Dart sources nor a GDExtension.
+    dial = project / 'scenes/isometric_3d/speed_dial.tscn'
+    lines = dial.read_text().splitlines()
+    dart_scripts = {
+        re.search(r'id="([^"]+)"', line).group(1)
+        for line in lines
+        if line.startswith('[ext_resource type="Script"') and '.dart"' in line
+    }
+    if dart_scripts:
+        lines = [line for line in lines
+                 if not (line.startswith('[ext_resource type="Script"')
+                         and '.dart"' in line)
+                 and line.strip() not in {
+                     f'script = ExtResource("{key}")' for key in dart_scripts}]
+        dial.write_text('\n'.join(lines) + '\n')
+    for packed in (project / 'scenes').rglob('*.tscn'):
+        if any('.dart"' in line for line in packed.read_text().splitlines()
+               if line.startswith('[ext_resource ')):
+            raise RuntimeError(f'Native preview retains a Dart dependency: {packed}')
     (project / 'project.godot').write_text(
         'config_version=5\n[application]\n'
         'config/name="Blacksmith — Resource Cube Preview"\n'

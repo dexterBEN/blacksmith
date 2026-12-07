@@ -2,6 +2,7 @@ import 'package:godot_dart/godot_dart.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/resource_kind.dart';
 import 'resource_visuals_3d.dart';
+import 'speed_dial.dart';
 import 'workspace_layout.dart';
 
 /// Native desktop workspace geometry. No editing/business state.
@@ -14,16 +15,12 @@ class Workspace3D {
       : _hasActiveDesign = hasActiveDesign,
         _onResourcesOpened = onResourcesOpened,
         _onResourcesClosed = onResourcesClosed {
-    _button(speedToggle).pressed.connect(_scene, () {
-      _closePanels(focusMain: false);
-      _setDial(!_dialOpen);
-    });
-    _button(libraryToggle)
-        .pressed
-        .connect(_scene, () => _request(WorkspacePanel.library, true));
-    _button(inspectorToggle)
-        .pressed
-        .connect(_scene, () => _request(WorkspacePanel.inspector, true));
+    _dial = _scene.getNodeT<SpeedDial>(speedDial)!;
+    _dial.configure(
+      beforeToggle: () => _closePanels(focusMain: false),
+      onResources: () => _request(WorkspacePanel.library, true),
+      onInspect: () => _request(WorkspacePanel.inspector, true),
+    );
     _button('$sidebar/Content/Heading/Close')
         .pressed
         .connect(_scene, () => _request(WorkspacePanel.library, false));
@@ -32,11 +29,6 @@ class Workspace3D {
         .pressed
         .connect(_scene, () => _request(WorkspacePanel.inspector, false));
     _button('$details/Configure').pressed.connect(_scene, configureStorage);
-    _scene
-        .getTree()!
-        .getRoot()!
-        .focusExited
-        .connect(_scene, () => _setDial(false));
     _control(center).resized.connect(_scene, resize);
     // Wrapped text minima settle after container layout. Reapply the bounds
     // when they change so a scene reload cannot leave the dialog at an old,
@@ -49,7 +41,7 @@ class Workspace3D {
   final bool Function() _hasActiveDesign;
   final void Function() _onResourcesOpened, _onResourcesClosed;
   final layout = WorkspaceLayout();
-  bool _dialOpen = false;
+  late final SpeedDial _dial;
   bool _blocked = false;
   bool _hadSelection = false;
   static const minimumWidth = WorkspaceLayout.minimumWindowWidth;
@@ -97,25 +89,6 @@ class Workspace3D {
   Control _control(String path) => _scene.getNodeT<Control>(path)!;
   Button _button(String path) => _scene.getNodeT<Button>(path)!;
 
-  void _setDial(bool open, {bool focusMain = false}) {
-    _dialOpen = open && !_blocked && _hasActiveDesign();
-    _control(speedActions).setVisible(_dialOpen);
-    _button(speedToggle)
-      ..setText(_dialOpen ? '×' : '+')
-      ..setTooltipText(
-          _dialOpen ? 'Close workspace actions' : 'Open workspace actions');
-    final animation =
-        _scene.getNodeT<AnimationPlayer>('$speedDial/AnimationPlayer')!;
-    if (_dialOpen) {
-      animation.play(name: 'expand');
-    } else {
-      animation.stop();
-    }
-    if (focusMain && !_blocked && _hasActiveDesign()) {
-      _button(speedToggle).grabFocus();
-    }
-  }
-
   void _closePanels({bool focusMain = false}) {
     final resourcesWereOpen = isResourcesOpen;
     layout.request(WorkspacePanel.library, false);
@@ -123,7 +96,7 @@ class Workspace3D {
     layout.request(WorkspacePanel.inspector, false);
     resize();
     if (focusMain && !_blocked && _hasActiveDesign()) {
-      _button(speedToggle).grabFocus();
+      _dial.focusToggle();
     }
   }
 
@@ -133,7 +106,7 @@ class Workspace3D {
 
   void _request(WorkspacePanel panel, bool open) {
     if (open && !_hasActiveDesign()) return;
-    _setDial(false);
+    _dial.collapse();
     final resourcesWereOpen = isResourcesOpen;
     layout.request(panel, open);
     resize();
@@ -142,7 +115,7 @@ class Workspace3D {
       _onResourcesClosed();
     }
     if (!open) {
-      if (!_blocked && _hasActiveDesign()) _button(speedToggle).grabFocus();
+      if (!_blocked && _hasActiveDesign()) _dial.focusToggle();
       return;
     }
     var target = '$inspector/Content/Heading/Close';
@@ -170,10 +143,7 @@ class Workspace3D {
       ..setPosition(Vector2(x: 82, y: size.y - inspectorHeight - 18))
       ..setSize(Vector2(x: layout.inspectorWidth, y: inspectorHeight));
     _control(resourceOverlay).setVisible(result.library);
-    for (final path in [speedToggle, libraryToggle, inspectorToggle]) {
-      _button(path)
-          .setDisabled(!_hasActiveDesign() || _blocked || result.library);
-    }
+    _dial.setAvailable(_hasActiveDesign() && !_blocked && !result.library);
     final canvasBounds = canvasRect(_scene);
     final width = 520.0
         .clamp(0.0, (canvasBounds.size.x - 32).clamp(0.0, double.infinity));
@@ -192,10 +162,9 @@ class Workspace3D {
   /// and the visible popup rectangles consume canvas input.
   bool blocksPointer(Vector2 point) =>
       isResourcesOpen ||
+      _dial.blocksPointer(point) ||
       [
         ...toolbarButtons,
-        speedToggle,
-        if (_dialOpen) ...[libraryToggle, inspectorToggle],
         sidebar,
         inspector,
       ].any((path) {
@@ -251,8 +220,8 @@ class Workspace3D {
         event.isPressed() &&
         !event.isEcho() &&
         event.getKeycode() == Key.escape) {
-      if (_dialOpen || panel.library || panel.inspector) {
-        _setDial(false);
+      if (_dial.isExpanded || panel.library || panel.inspector) {
+        _dial.collapse();
         _closePanels(focusMain: true);
         return true;
       }
@@ -261,7 +230,7 @@ class Workspace3D {
         event.isPressed() &&
         event.getButtonIndex() == MouseButton.left &&
         !blocksPointer(event.getPosition())) {
-      _setDial(false);
+      _dial.collapse();
       _closePanels();
       // Outside clicks still reach the normal grid/UI input route.
     }
@@ -273,16 +242,14 @@ class Workspace3D {
     _blocked = blocked;
     final available = _hasActiveDesign();
     _control(emptyState).setVisible(!available);
-    _control(speedDial).setVisible(available);
+    _dial.setVisible(available);
     if (!available ||
         blocked ||
         (_hadSelection && state.selected == null && !isResourcesOpen)) {
-      _setDial(false);
+      _dial.collapse();
       _closePanels();
     }
-    for (final path in [speedToggle, libraryToggle, inspectorToggle]) {
-      _button(path).setDisabled(!available || blocked || isResourcesOpen);
-    }
+    _dial.setAvailable(available && !blocked && !isResourcesOpen);
     if (!isResourcesOpen) {
       _button('$sidebar/Content/Heading/Close').setDisabled(blocked);
     }
