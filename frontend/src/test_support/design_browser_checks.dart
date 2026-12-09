@@ -31,6 +31,7 @@ class _Metadata extends http.BaseClient {
   bool failOpen = false;
   int lists = 0, gets = 0, writes = 0;
   final pending = async.Completer<http.StreamedResponse>();
+  async.Completer<http.StreamedResponse>? delayedList;
   static List<Map<String, Object?>> get records => [
         {
           'id': _b,
@@ -55,6 +56,9 @@ class _Metadata extends http.BaseClient {
     }
     if (request.url.path == '/designs') {
       lists++;
+      final delayed = delayedList;
+      delayedList = null;
+      if (delayed != null) return delayed.future;
       if (mode == 'pending') return pending.future;
       if (mode == 'error') return response({'SECRET': 'server detail'}, 503);
       if (mode == 'empty') return response([]);
@@ -92,6 +96,7 @@ class _Resources extends ResourceRepository {
   int reads = 0;
   bool hold = true;
   final pending = async.Completer<List<PersistedResource>>();
+  async.Completer<List<PersistedResource>>? delayedLoad;
   static List<PersistedResource> records(String id) => [
         PersistedResource(
             id: '55555555-5555-4555-8555-555555555555',
@@ -107,6 +112,9 @@ class _Resources extends ResourceRepository {
   Future<List<PersistedResource>> listForDesign(String id,
       {int rows = 6, int cols = 6}) {
     reads++;
+    final delayed = delayedLoad;
+    delayedLoad = null;
+    if (delayed != null) return delayed.future;
     return hold ? pending.future : async.Future.value(records(id));
   }
 }
@@ -176,6 +184,23 @@ void afterStartup() {
                     .savePng('$output/$name.png') ==
                 GDError.ok,
             'Actual native capture.');
+      }
+
+      Future<void> reference(String state) async {
+        final saved = window.getSize();
+        for (final size in [(1600, 900), (1152, 648), (960, 640)]) {
+          window.setSize(Vector2i.fromXY(size.$1, size.$2));
+          await _until(() =>
+              scene.getViewport()!.getVisibleRect().size.x == size.$1 &&
+              scene.getViewport()!.getVisibleRect().size.y == size.$2);
+          await _pause();
+          await snap('reference_${state}_${size.$1}');
+        }
+        window.setSize(saved);
+        await _until(() =>
+            scene.getViewport()!.getVisibleRect().size.x == saved.x &&
+            scene.getViewport()!.getVisibleRect().size.y == saved.y);
+        await _pause();
       }
 
       void search(String text) {
@@ -254,6 +279,62 @@ void afterStartup() {
         }
         await snap('browser_${size.$1}');
       }
+      await click('${DesignBrowser3D.rows}/Row_0');
+      await reference('ready_selected');
+      final nativeSearch = scene.getNodeT<LineEdit>(DesignBrowser3D.search)!;
+      nativeSearch.grabFocus();
+      for (final shift in [false, true]) {
+        for (final pressed in [true, false]) {
+          scene.getViewport()!.pushInput(
+              InputEventKey()
+                ..setPressed(pressed)
+                ..setKeycode(Key.tab)
+                ..setShiftPressed(shift),
+              inLocalCoords: true);
+        }
+        await _pause();
+        _check(
+            shift
+                ? nativeSearch.hasFocus()
+                : b('${DesignBrowser3D.rows}/Row_0').hasFocus(),
+            'Actual Tab/Shift-Tab follows the delegated browser focus order.');
+      }
+      final expectedNativeFocus =
+          nativeSearch.findNextValidFocus()!.getInstanceId();
+      scene.getViewport()!.pushInput(
+          InputEventKey()
+            ..setPressed(true)
+            ..setKeycode(Key.tab)
+            ..setEcho(true),
+          inLocalCoords: true);
+      await _pause();
+      _check(
+          scene.getViewport()!.guiGetFocusOwner()!.getInstanceId() ==
+                  expectedNativeFocus &&
+              c(DesignBrowser3D.dialog)
+                  .isAncestorOf(scene.getViewport()!.guiGetFocusOwner()!),
+          'Echoed Tab retains native Godot focus navigation inside the modal.');
+      GD.print(Variant(
+          'BLACKSMITH_BROWSER_NATIVE_KEYS_PASSED shift_tab=true echo_native=true'));
+      final beforeScrim = _grid.state;
+      final selectionsBeforeScrim = _grid.selections;
+      scene.getViewport()!.pushInput(
+          InputEventMouseMotion()..setPosition(Vector2(x: 8, y: 8)),
+          inLocalCoords: true);
+      for (final pressed in [true, false]) {
+        scene.getViewport()!.pushInput(
+            InputEventMouseButton()
+              ..setPressed(pressed)
+              ..setButtonIndex(MouseButton.wheelDown)
+              ..setPosition(Vector2(x: 8, y: 8)),
+            inLocalCoords: true);
+      }
+      await _pause();
+      _check(
+          cubit.state.dialogOpen &&
+              _grid.state == beforeScrim &&
+              _grid.selections == selectionsBeforeScrim,
+          'Actual scrim movement/wheel preserves modal and workspace state.');
       search('dEVELop');
       await _pause();
       _check(c(DesignBrowser3D.rows).getChildCount() == 1,
@@ -285,6 +366,7 @@ void afterStartup() {
               !cubit.state.browser.error!.contains('SECRET'),
           'List error is sanitized and has Retry.');
       await snap('browser_error');
+      await reference('failure');
       _metadata.mode = 'empty';
       await click(DesignBrowser3D.retry);
       await ready();
@@ -303,6 +385,16 @@ void afterStartup() {
       await click(open);
       await ready();
       await selectDesignInBrowser(scene, cubit, _a);
+      nativeSearch.grabFocus();
+      for (final pressed in [true, false]) {
+        scene.getViewport()!.pushInput(
+            InputEventKey()
+              ..setPressed(pressed)
+              ..setKeycode(Key.enter),
+            inLocalCoords: true);
+      }
+      await _until(() => _resources.reads == 1);
+      // Preserve the original pointer path too; while pending it cannot submit twice.
       await click(DesignBrowser3D.confirm);
       await _until(() => _resources.reads == 1);
       _check(
@@ -369,12 +461,14 @@ void afterStartup() {
           cubit.state.browser.entries.length == 125 &&
               c(DesignBrowser3D.rows).getChildCount() == 50,
           'Large catalogs render at most fifty rows per client-side page.');
+      await reference('first_page');
       await click(DesignBrowser3D.next);
       await click(DesignBrowser3D.next);
       _check(
           cubit.state.browser.page == 2 &&
               c(DesignBrowser3D.rows).getChildCount() == 25,
           'Last page is bounded and retains all results.');
+      await reference('last_page');
       search('Project 124');
       await _pause();
       _check(
@@ -396,6 +490,7 @@ void afterStartup() {
               _metadata.writes == 0 &&
               _noHttp.requests == 0,
           'Browsing/selection never preloads resource payloads, writes metadata or provisions cloud services.');
+      await _checkBrowserLifecycle(tree, cubit);
       GD.print(Variant(
           'BLACKSMITH_ISSUE81_BROWSER_PASSED sizes=3 loading=true search=true '
           'selection=true dates=true empty=true retry=true atomic_open=true failure_preserves=true '
@@ -408,6 +503,129 @@ void afterStartup() {
       tree.quit(exitCode: 1);
     }
   });
+}
+
+// Completers hold real repository/Cubit operations across native scene lifetime
+// boundaries. The shared runtime retains all request/cancellation ownership.
+Future<void> _checkBrowserLifecycle(SceneTree tree, DesignCubit cubit) async {
+  Node scene() => tree.getCurrentScene()!;
+  DesignBrowser3D browser() =>
+      scene().getNodeT<DesignBrowser3D>(DesignBrowser3D.root)!;
+  Button button(String path) => scene().getNodeT<Button>(path)!;
+  Future<void> ready() =>
+      _until(() => cubit.state.browser.status == DesignListStatus.ready);
+  Future<void> reload() async {
+    final previous = browser().getInstanceId();
+    final oldScene = scene().getInstanceId();
+    _check(tree.reloadCurrentScene() == GDError.ok,
+        'Native scene reload succeeds.');
+    await _until(() =>
+        tree.getCurrentScene() != null && scene().getInstanceId() != oldScene);
+    await _pause();
+    _check(
+        !GD.isInstanceIdValid(previous) &&
+            browser().isNodeReady() &&
+            !cubit.isClosed,
+        'Old attached browser is freed and shared Cubit survives.');
+  }
+
+  _metadata.mode = 'normal';
+  var heldList = async.Completer<http.StreamedResponse>();
+  _metadata.delayedList = heldList;
+  final listing = cubit.browseDesigns();
+  await _until(() => _metadata.delayedList == null);
+  await reload();
+  _check(browser().isOpen && button(DesignBrowser3D.confirm).isDisabled(),
+      'Reload projects an already-running list into the ready child.');
+  heldList.complete(_Metadata.response(_Metadata.records));
+  await listing;
+  await ready();
+  await _pause();
+  _check(scene().getNodeT<Control>(DesignBrowser3D.rows)!.getChildCount() == 3,
+      'Deferred list completion renders only in the new scene.');
+  cubit.cancel();
+  await _pause();
+
+  heldList = async.Completer<http.StreamedResponse>();
+  _metadata.delayedList = heldList;
+  final afterDispose = cubit.browseDesigns();
+  await _until(() => _metadata.delayedList == null);
+  final disposedId = browser().getInstanceId();
+  tree.unloadCurrentScene();
+  await _pause();
+  _check(!GD.isInstanceIdValid(disposedId) && !cubit.isClosed,
+      'Coordinator disposal frees only scene ownership.');
+  heldList.complete(_Metadata.response(_Metadata.records));
+  await afterDispose;
+  await ready();
+  _check(tree.changeSceneToFile('res://main.tscn') == GDError.ok,
+      'Fresh native scene can consume the retained state.');
+  await _until(() => tree.getCurrentScene() != null);
+  await _pause();
+  _check(
+      browser().isOpen &&
+          scene().getNodeT<Control>(DesignBrowser3D.rows)!.getChildCount() == 3,
+      'Completion after disposal is projected initially, with no late native access.');
+
+  // Deliberately keep an old native projection while changing the live page.
+  // Two signals in one event turn must advance twice, using live Cubit state.
+  cubit.cancel();
+  _metadata.mode = 'many';
+  await cubit.browseDesigns();
+  await _pause();
+  button(DesignBrowser3D.next).pressed.emit();
+  button(DesignBrowser3D.next).pressed.emit();
+  _check(cubit.state.browser.page == 2,
+      'Page dispatch reads live state before stream projection.');
+  await _pause();
+  cubit.cancel();
+  _metadata.mode = 'normal';
+  await cubit.browseDesigns();
+  await _pause();
+  await selectDesignInBrowser(scene(), cubit, _a);
+  if (cubit.state.requiresDiscard) {
+    button(DesignBrowser3D.discard).toggled.emit(true);
+    await _pause();
+  }
+  final heldLoad = async.Completer<List<PersistedResource>>();
+  _resources.delayedLoad = heldLoad;
+  final snapshot = _grid.state;
+  final active = cubit.state.active;
+  final gets = _metadata.gets;
+  button(DesignBrowser3D.confirm).pressed.emit();
+  button(DesignBrowser3D.confirm).pressed.emit();
+  button(DesignBrowser3D.cancel).pressed.emit();
+  await _until(() => _resources.delayedLoad == null && cubit.state.pending);
+  _check(_metadata.gets == gets + 1 && cubit.state.dialogOpen,
+      'Live submit/pending guards reject duplicate opening and cancellation.');
+  await reload();
+  _check(
+      browser().isOpen &&
+          button(DesignBrowser3D.cancel).isDisabled() &&
+          _grid.state == snapshot &&
+          cubit.state.active == active,
+      'Reload during canonical loading preserves the old workspace and pending modal.');
+  scene().getViewport()!.pushInput(
+      InputEventKey()
+        ..setPressed(true)
+        ..setKeycode(Key.escape),
+      inLocalCoords: true);
+  await _pause();
+  _check(cubit.state.pending && cubit.state.dialogOpen,
+      'Global Escape cannot cancel canonical loading.');
+  heldLoad.complete(_Resources.records(_a));
+  await _until(() => cubit.state.active?.id == _a && !cubit.state.dialogOpen);
+  await _pause();
+  _check(
+      _grid.state.resources.length == 2 &&
+          scene().getNodeT<Node3D>('ResourceRoot')!.getChildCount() == 2 &&
+          !browser().isOpen,
+      'Deferred load hydrates atomically in the new scene.');
+  _check(_metadata.writes == 0 && _noHttp.requests == 0,
+      'Lifecycle tests never write metadata or contact resource/cloud HTTP.');
+  GD.print(Variant('BLACKSMITH_ISSUE97_BROWSER_LIFECYCLE_PASSED '
+      'reload_listing=true reload_loading=true completion_after_dispose=true '
+      'live_page=true live_submit=true atomic=true http_writes=0 cloud_requests=0'));
 }
 
 void _check(bool condition, String message) {

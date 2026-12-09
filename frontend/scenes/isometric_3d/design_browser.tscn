@@ -1,11 +1,14 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_row.tres" id="1_row"]
 [ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_row_selected.tres" id="2_selected"]
 [ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_primary.tres" id="3_primary"]
 [ext_resource type="Texture2D" path="res://scenes/isometric_3d/icons/resources.svg" id="4_icon"]
 
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/design_browser_3d.dart" id="5_script"]
+
 [node name="DesignBrowser" type="Control"]
+script = ExtResource("5_script")
 visible = false
 layout_mode = 1
 anchors_preset = 15

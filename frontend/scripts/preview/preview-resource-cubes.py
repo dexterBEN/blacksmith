@@ -19,6 +19,42 @@ from check_resource_cubes import validate_assets
 from script_support import FRONTEND_DIR, isolated_environment
 
 
+def strip_dart_attachments(project):
+    """Remove only the two known child scripts from a disposable fixture.
+
+    Keep the final scan fail-closed: a new/unexpected attachment requires an
+    explicit fixture update instead of silently importing a Dart dependency.
+    """
+    attachments = {
+        'speed_dial.tscn': 'speed_dial.dart',
+        'design_browser.tscn': 'design_browser_3d.dart',
+    }
+    for scene, script in attachments.items():
+        path = project / 'scenes/isometric_3d' / scene
+        lines = path.read_text().splitlines()
+        resource = f'path="res://src/lib/presentation/editor_3d/{script}"'
+        keys = {
+            re.search(r'id="([^"]+)"', line).group(1)
+            for line in lines
+            if line.startswith('[ext_resource type="Script"') and resource in line
+        }
+        if not keys:
+            continue
+        assignments = {f'script = ExtResource("{key}")' for key in keys}
+        lines = [line for line in lines
+                 if not (line.startswith('[ext_resource type="Script"')
+                         and resource in line)
+                 and line.strip() not in assignments]
+        lines[0] = re.sub(r'load_steps=(\d+)',
+                          lambda match: f'load_steps={int(match[1]) - len(keys)}',
+                          lines[0])
+        path.write_text('\n'.join(lines) + '\n')
+    for packed in (project / 'scenes').rglob('*.tscn'):
+        if any('.dart"' in line for line in packed.read_text().splitlines()
+               if line.startswith('[ext_resource ')):
+            raise RuntimeError(f'Native preview retains a Dart dependency: {packed}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--godot', default='godot')
@@ -57,26 +93,9 @@ def main():
     scene = scene.replace(' uid="uid://d0nh6ysxiiuyd"', '', 1)
     (project / 'scenes/resource_cubes_preview.tscn').write_text(scene)
     # The workspace is loaded before the native root's _ready can remove it.
-    # Strip the child attachment in the disposable copy, before editor import;
+    # Strip both child attachments in the disposable copy, before editor import;
     # this preview deliberately has neither Dart sources nor a GDExtension.
-    dial = project / 'scenes/isometric_3d/speed_dial.tscn'
-    lines = dial.read_text().splitlines()
-    dart_scripts = {
-        re.search(r'id="([^"]+)"', line).group(1)
-        for line in lines
-        if line.startswith('[ext_resource type="Script"') and '.dart"' in line
-    }
-    if dart_scripts:
-        lines = [line for line in lines
-                 if not (line.startswith('[ext_resource type="Script"')
-                         and '.dart"' in line)
-                 and line.strip() not in {
-                     f'script = ExtResource("{key}")' for key in dart_scripts}]
-        dial.write_text('\n'.join(lines) + '\n')
-    for packed in (project / 'scenes').rglob('*.tscn'):
-        if any('.dart"' in line for line in packed.read_text().splitlines()
-               if line.startswith('[ext_resource ')):
-            raise RuntimeError(f'Native preview retains a Dart dependency: {packed}')
+    strip_dart_attachments(project)
     (project / 'project.godot').write_text(
         'config_version=5\n[application]\n'
         'config/name="Blacksmith — Resource Cube Preview"\n'

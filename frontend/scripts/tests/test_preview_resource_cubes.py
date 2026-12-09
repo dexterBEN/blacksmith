@@ -1,0 +1,65 @@
+"""Bounded pre-import exclusions for the Dart-free native cube fixture."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+MODULE = Path(__file__).resolve().parents[1] / 'preview/preview-resource-cubes.py'
+spec = importlib.util.spec_from_file_location('preview_resource_cubes', MODULE)
+preview = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preview)
+
+
+class NativePreviewAttachments(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.project = Path(self.temporary.name)
+        self.scenes = self.project / 'scenes/isometric_3d'
+        self.scenes.mkdir(parents=True)
+        for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
+                              ('design_browser.tscn', 'design_browser_3d.dart')]:
+            (self.scenes / scene).write_text(
+                '[gd_scene load_steps=3 format=3]\n'
+                '[ext_resource type="Texture2D" path="res://icon.svg" id="1_icon"]\n'
+                '[ext_resource type="Script" '
+                f'path="res://src/lib/presentation/editor_3d/{script}" id="2_script"]\n'
+                '[node name="Component" type="Control"]\n'
+                'script = ExtResource("2_script")\n'
+                'visible = false\nanchor_right = 1.0\n'
+                '[node name="Icon" type="TextureRect" parent="."]\n'
+                'texture = ExtResource("1_icon")\n')
+
+    def test_strips_both_known_attachments_and_preserves_native_resources(self):
+        preview.strip_dart_attachments(self.project)
+        for path in self.scenes.glob('*.tscn'):
+            contents = path.read_text()
+            self.assertNotIn('.dart', contents)
+            self.assertNotIn('script =', contents)
+            self.assertIn('load_steps=2', contents)
+            self.assertIn('texture = ExtResource("1_icon")', contents)
+            self.assertIn('visible = false\nanchor_right = 1.0', contents)
+
+    def test_repeated_strip_preserves_already_native_scenes(self):
+        preview.strip_dart_attachments(self.project)
+        first = {p: p.read_bytes() for p in self.scenes.glob('*.tscn')}
+        preview.strip_dart_attachments(self.project)
+        self.assertEqual(first, {p: p.read_bytes() for p in first})
+
+    def test_rejects_unexpected_dart_reference_before_import(self):
+        for location in ['unexpected.tscn', 'speed_dial.tscn']:
+            with self.subTest(location=location):
+                path = self.scenes / location
+                previous = path.read_text() if path.exists() else None
+                path.write_text((previous or '[gd_scene format=3]\n') +
+                    '[ext_resource type="Script" path="res://unexpected.dart" id="99"]\n')
+                with self.assertRaisesRegex(RuntimeError, 'retains a Dart dependency'):
+                    preview.strip_dart_attachments(self.project)
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_text(previous)
+
+
+if __name__ == '__main__':
+    unittest.main()
