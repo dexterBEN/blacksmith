@@ -7,9 +7,35 @@ const WORKSPACE = "res://scenes/isometric_3d/workspace_controls.tscn"
 const SCENE = "res://main.tscn"
 const CANVAS = "Body/Center/Canvas"
 const DIAL = "Body/Center/SpeedDial"
+const CONFIGURATION = "res://scenes/isometric_3d/resource_configuration_controls.tscn"
+
+func _save_configuration():
+	var packed = ResourceLoader.load(CONFIGURATION, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	var scene = packed.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+	var shade = scene.get_node_or_null("Shade")
+	var dialog = scene.get_node_or_null("Shade/Dialog")
+	if not scene is Control or scene.mouse_filter != Control.MOUSE_FILTER_IGNORE or scene.get_script() == null or scene.get_script().resource_path != "res://src/lib/presentation/editor_3d/resource_configuration_editor_3d.dart" or not shade is ColorRect or shade.visible or shade.mouse_filter != Control.MOUSE_FILTER_STOP or not dialog is Panel:
+		push_error("Configuration attachment/visibility/filters lost after editor save")
+		scene.free()
+		return false
+	if scene.theme.resource_path != "res://scenes/isometric_3d/workspace_dark.tres" or scene.anchor_right != 1.0 or scene.anchor_bottom != 1.0 or not dialog.get_node("Json") is TextEdit or not dialog.get_node("FeedbackScroll") is ScrollContainer or dialog.get_node("Consent").text != "I approve this target and possible Google Cloud charges.":
+		push_error("Configuration theme/layout/controls lost after editor save")
+		scene.free()
+		return false
+	var saved = PackedScene.new()
+	var result = saved.pack(scene)
+	if result == OK:
+		result = ResourceSaver.save(saved, CONFIGURATION)
+	scene.free()
+	if result != OK:
+		push_error("Could not save configuration regression fixture")
+	return result == OK
 
 func _initialize():
 	for cycle in range(2):
+		if not _save_configuration():
+			quit(1)
+			return
 		for path in [WORKSPACE, SCENE]:
 			var packed = ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 			var scene = packed.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
@@ -56,5 +82,5 @@ func _initialize():
 				push_error("Could not save workspace regression fixture: " + path)
 				quit(1)
 				return
-	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true")
+	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true configuration_attachment=true")
 	quit()

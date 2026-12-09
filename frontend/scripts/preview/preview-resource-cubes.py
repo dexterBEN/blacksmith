@@ -20,7 +20,7 @@ from script_support import FRONTEND_DIR, isolated_environment
 
 
 def strip_dart_attachments(project):
-    """Remove only the two known child scripts from a disposable fixture.
+    """Remove only the known child scripts from a disposable fixture.
 
     Keep the final scan fail-closed: a new/unexpected attachment requires an
     explicit fixture update instead of silently importing a Dart dependency.
@@ -28,6 +28,7 @@ def strip_dart_attachments(project):
     attachments = {
         'speed_dial.tscn': 'speed_dial.dart',
         'design_browser.tscn': 'design_browser_3d.dart',
+        'resource_configuration_controls.tscn': 'resource_configuration_editor_3d.dart',
     }
     for scene, script in attachments.items():
         path = project / 'scenes/isometric_3d' / scene
@@ -93,7 +94,7 @@ def main():
     scene = scene.replace(' uid="uid://d0nh6ysxiiuyd"', '', 1)
     (project / 'scenes/resource_cubes_preview.tscn').write_text(scene)
     # The workspace is loaded before the native root's _ready can remove it.
-    # Strip both child attachments in the disposable copy, before editor import;
+    # Strip known child attachments in the disposable copy, before editor import;
     # this preview deliberately has neither Dart sources nor a GDExtension.
     strip_dart_attachments(project)
     (project / 'project.godot').write_text(

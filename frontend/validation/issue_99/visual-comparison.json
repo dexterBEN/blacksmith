@@ -1,0 +1,337 @@
+{
+  "pairs": 33,
+  "all_rgb_identical": true,
+  "scope": "Eleven synthetic dialog projections \u00d7 three viewport sizes, actual Godot 4.4 llvmpipe frames. Caret focus released for deterministic stills; interactive preservation tested separately.",
+  "comparisons": [
+    {
+      "name": "approved_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "approved_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "approved_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "check_save_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "check_save_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "check_save_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "invalid_long_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "invalid_long_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "invalid_long_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "legacy_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "legacy_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "legacy_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "new_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "new_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "new_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "pending_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "pending_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "pending_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "rejected_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "rejected_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "rejected_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "retry_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "retry_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "retry_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "saved_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "saved_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "saved_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "unknown_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "unknown_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "unknown_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "verified_1152.png",
+      "dimensions": [
+        1152,
+        648
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "verified_1600.png",
+      "dimensions": [
+        1600,
+        900
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    },
+    {
+      "name": "verified_960.png",
+      "dimensions": [
+        960,
+        640
+      ],
+      "changed_rgb_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "difference_bounds": null
+    }
+  ]
+}

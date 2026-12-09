@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
 import '../lib/presentation/editor_3d/design_browser_3d.dart';
+import '../lib/presentation/editor_3d/resource_configuration_editor_3d.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
 import '../lib/data/repositories/cloud_storage_repository.dart';
@@ -247,6 +248,45 @@ void afterStartup() {
         _check(_resourceClient.puts == 2,
             'Double submit cannot send a second write.');
         await _capture(scene, 'save_pending.png');
+        final pendingScene = scene.getInstanceId();
+        final pendingComponent = scene
+            .getNodeT<ResourceConfigurationEditor3D>(
+                'DesignLayer/ConfigurationControls')!
+            .getInstanceId();
+        _check(tree.reloadCurrentScene() == GDError.ok,
+            'Reload during a transmitted configuration write succeeds.');
+        await _until(() =>
+            tree.getCurrentScene() != null &&
+            tree.getCurrentScene()!.getInstanceId() != pendingScene);
+        scene = tree.getCurrentScene()!;
+        await _settle(scene);
+        _check(
+            !GD.isInstanceIdValid(pendingComponent) &&
+                !cubit.isClosed &&
+                cubit.state.pending &&
+                _resourceClient.held &&
+                grid.state.resources.isEmpty &&
+                scene
+                    .getNodeT<ResourceConfigurationEditor3D>(
+                        'DesignLayer/ConfigurationControls')!
+                    .isOpen,
+            'The old component is freed; the new view restores the shared pending draft without cancelling its write.');
+        await _click(scene,
+            _configurationButton(scene, 'Save').getGlobalRect().getCenter());
+        scene.getViewport()!.pushInput(InputEventKey()
+          ..setKeycode(Key.escape)
+          ..setPressed(true));
+        scene.getViewport()!.pushInput(InputEventKey()
+          ..setKeycode(Key.escape)
+          ..setPressed(false));
+        await _settle(scene);
+        _check(
+            cubit.state.pending &&
+                cubit.state.configurationDraft != null &&
+                _resourceClient.puts == 2,
+            'Reloaded pending dialog blocks native duplicate Save and Escape.');
+        GD.print(
+            Variant('BLACKSMITH_ISSUE99_PENDING_CONFIGURATION_RELOAD_PASSED'));
         _resourceClient.holdNextPut!.complete();
         await _until(() =>
             cubit.state.configurationDraft == null && !cubit.state.pending);

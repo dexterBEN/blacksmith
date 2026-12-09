@@ -31,6 +31,8 @@ def main():
                         help='Maximum seconds per Godot process (cold Dart compilation can be slow).')
     parser.add_argument('--application', action='store_true',
                         help='Validate production bootstrap/default 3D, then capture default and explicit main.tscn launches (the default mode).')
+    parser.add_argument('--resource-configuration-component', action='store_true',
+                        help='Validate attached configuration presentation, lifecycle and live coordinator dispatch without DI or HTTP.')
     parser.add_argument('--design-browser-component', action='store_true',
                         help='Validate the attached browser scene without application DI.')
     parser.add_argument('--design-browser', action='store_true',
@@ -54,11 +56,11 @@ def main():
     parser.add_argument('--local-editor', action='store_true',
                         help='For a deployment fixture, import with the real host run_local.sh launcher before the player cycles (no deployment token required).')
     args = parser.parse_args()
-    if not any([args.application, args.design_browser_component, args.design_browser, args.empty_workspace,
+    if not any([args.application, args.resource_configuration_component, args.design_browser_component, args.design_browser, args.empty_workspace,
                 args.design, args.persistence, args.deployment]):
         args.application = True
-    if sum(bool(mode) for mode in [args.design, args.application, args.design_browser_component, args.design_browser, args.empty_workspace, args.persistence, args.deployment]) > 1:
-        parser.error('Choose one application, design-browser-component, design-browser, empty-workspace, design, persistence or deployment mode.')
+    if sum(bool(mode) for mode in [args.design, args.application, args.resource_configuration_component, args.design_browser_component, args.design_browser, args.empty_workspace, args.persistence, args.deployment]) > 1:
+        parser.error('Choose one application, resource-configuration-component, design-browser-component, design-browser, empty-workspace, design, persistence or deployment mode.')
     if args.design_live and not args.design:
         parser.error('--design-live requires --design and a dedicated test database.')
     if args.persistence_phase and not (args.persistence or args.deployment):
@@ -111,7 +113,7 @@ def main():
     # Confine Godot's editor/runtime caches; never copy env or credential files.
     env = isolated_environment(project)
     # Clean application launches must not depend on any old fixture environment.
-    if args.application or args.design_browser_component or args.design_browser or args.empty_workspace or args.design or args.persistence or args.deployment:
+    if args.application or args.resource_configuration_component or args.design_browser_component or args.design_browser or args.empty_workspace or args.design or args.persistence or args.deployment:
         env = {key: value for key, value in env.items()
                if not key.startswith('BLACKSMITH_')}
     if args.design:
@@ -119,7 +121,7 @@ def main():
         if args.design_live:
             env['BLACKSMITH_BACKEND_URL'] = args.design_live
             env['BLACKSMITH_DESIGN_LIVE'] = '1'
-    if args.application or args.design_browser_component or args.design_browser or args.empty_workspace:
+    if args.application or args.resource_configuration_component or args.design_browser_component or args.design_browser or args.empty_workspace:
         env['BLACKSMITH_WORKSPACE_OUTPUT'] = str(output)
     if journey:
         env['BLACKSMITH_BACKEND_URL'] = journey
@@ -153,7 +155,7 @@ def main():
                                 'SCRIPT ERROR:', 'SHADER ERROR:'))
                for line in contents.splitlines()):
             raise RuntimeError(f'{name} Dart/native failure; inspect {log}')
-        if (args.application or args.design_browser_component or args.design_browser or args.empty_workspace or args.design or args.persistence or args.deployment) and (any(line.startswith(
+        if (args.application or args.resource_configuration_component or args.design_browser_component or args.design_browser or args.empty_workspace or args.design or args.persistence or args.deployment) and (any(line.startswith(
                 ('ERROR:', 'SCRIPT ERROR:', 'SHADER ERROR:'))
                 for line in contents.splitlines()) or
                 'ObjectDB instances leaked at exit' in contents):
@@ -181,21 +183,25 @@ def main():
         print(f'{name}: PASS ({marker})', flush=True)
         return contents
 
-    if args.design_browser_component:
+    if args.resource_configuration_component or args.design_browser_component:
+        configuration_component = args.resource_configuration_component
         graphical = ['--display-driver', 'x11', '--rendering-method',
                      'gl_compatibility']
         original_main = (project / 'src/main.dart').read_bytes()
         original_scene = (project / 'main.tscn').read_bytes()
+        hook = 'resource_configuration_component_checks' if configuration_component else 'design_browser_component_checks'
+        prefix = 'configuration-component' if configuration_component else 'browser-component'
         (project / 'src/main.dart').write_text(
-            "import 'test_support/design_browser_component_checks.dart' as checks;\n"
+            f"import 'test_support/{hook}.dart' as checks;\n"
             'void main() { checks.main(); }\n')
         (project / 'main.tscn').write_text(
             '[gd_scene format=3]\n[node name="BrowserFixture" type="Node"]\n')
         try:
-            run('browser-component-import', ['--editor', '--import', *graphical],
-                'BLACKSMITH_BROWSER_COMPONENT_READY', headless=False)
-            run('browser-component', [], 'BLACKSMITH_ISSUE97_COMPONENT_PASSED',
-                trace=args.trace_network)
+            run(prefix + '-import', ['--editor', '--import', *graphical],
+                'BLACKSMITH_CONFIGURATION_COMPONENT_READY' if configuration_component else 'BLACKSMITH_BROWSER_COMPONENT_READY', headless=False)
+            run(prefix, [*graphical, '--resolution', '1152x648', '--max-fps', '60'] if configuration_component else [],
+                'BLACKSMITH_ISSUE99_COMPONENT_PASSED' if configuration_component else 'BLACKSMITH_ISSUE97_COMPONENT_PASSED',
+                headless=not configuration_component, trace=args.trace_network)
         finally:
             (project / 'src/main.dart').write_bytes(original_main)
             (project / 'main.tscn').write_bytes(original_scene)

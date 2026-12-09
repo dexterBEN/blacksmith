@@ -4,6 +4,7 @@ import 'package:godot_dart/godot_dart.dart';
 import 'lib/presentation/editor_3d/design_browser_3d.dart';
 import 'lib/presentation/editor_3d/isometric_3d_grid.dart';
 import 'lib/presentation/editor_3d/speed_dial.dart';
+import 'lib/presentation/editor_3d/resource_configuration_editor_3d.dart';
 
 void attachScriptResolver() {
   final typeResolver = gde.typeResolver;
@@ -19,4 +20,8 @@ void attachScriptResolver() {
       'res://src/lib/presentation/editor_3d/speed_dial.dart',
       SpeedDial,
       SpeedDial.sTypeInfo);
+  typeResolver.addScriptType(
+      'res://src/lib/presentation/editor_3d/resource_configuration_editor_3d.dart',
+      ResourceConfigurationEditor3D,
+      ResourceConfigurationEditor3D.sTypeInfo);
 }

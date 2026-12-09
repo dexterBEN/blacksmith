@@ -18,7 +18,9 @@ class NativePreviewAttachments(unittest.TestCase):
         self.scenes = self.project / 'scenes/isometric_3d'
         self.scenes.mkdir(parents=True)
         for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
-                              ('design_browser.tscn', 'design_browser_3d.dart')]:
+                              ('design_browser.tscn', 'design_browser_3d.dart'),
+                              ('resource_configuration_controls.tscn',
+                               'resource_configuration_editor_3d.dart')]:
             (self.scenes / scene).write_text(
                 '[gd_scene load_steps=3 format=3]\n'
                 '[ext_resource type="Texture2D" path="res://icon.svg" id="1_icon"]\n'
@@ -30,7 +32,7 @@ class NativePreviewAttachments(unittest.TestCase):
                 '[node name="Icon" type="TextureRect" parent="."]\n'
                 'texture = ExtResource("1_icon")\n')
 
-    def test_strips_both_known_attachments_and_preserves_native_resources(self):
+    def test_strips_known_attachments_and_preserves_native_resources(self):
         preview.strip_dart_attachments(self.project)
         for path in self.scenes.glob('*.tscn'):
             contents = path.read_text()
@@ -47,7 +49,8 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertEqual(first, {p: p.read_bytes() for p in first})
 
     def test_rejects_unexpected_dart_reference_before_import(self):
-        for location in ['unexpected.tscn', 'speed_dial.tscn']:
+        for location in ['unexpected.tscn', 'speed_dial.tscn',
+                         'resource_configuration_controls.tscn']:
             with self.subTest(location=location):
                 path = self.scenes / location
                 previous = path.read_text() if path.exists() else None
@@ -59,6 +62,21 @@ class NativePreviewAttachments(unittest.TestCase):
                     path.unlink()
                 else:
                     path.write_text(previous)
+
+    def test_configuration_exclusion_preserves_real_theme_and_hierarchy(self):
+        source = MODULE.parents[1].parent / 'scenes/isometric_3d/resource_configuration_controls.tscn'
+        original = source.read_bytes()
+        target = self.scenes / source.name
+        # Works before and after attachment; the source scene is never edited.
+        target.write_bytes(original)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertIn('theme = ExtResource("1_theme")', contents)
+        self.assertIn('[node name="Shade" type="ColorRect" parent="."]\nvisible = false', contents)
+        self.assertIn('[node name="Json" type="TextEdit" parent="Shade/Dialog"]', contents)
+        self.assertIn('I approve this target and possible Google Cloud charges.', contents)
+        self.assertEqual(source.read_bytes(), original)
 
 
 if __name__ == '__main__':
