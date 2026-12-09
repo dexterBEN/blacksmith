@@ -53,7 +53,53 @@ class DesignEditor3D {
     _discard.toggled
         .connect(owner, (approved) => _cubit?.approveDiscard(approved));
     _configuration = ResourceConfigurationEditor3D(owner, _cubit);
-    _browser = DesignBrowser3D(owner, _cubit);
+    _browser = owner.getNodeT<DesignBrowser3D>(DesignBrowser3D.root)!;
+    _browser.configure(
+      onSearchChanged: (query) => _browserCubit?.searchDesigns(query),
+      onDesignSelected: (id) {
+        final cubit = _browserCubit;
+        cubit?.selectDesign(id);
+        return cubit?.state.openId ?? '';
+      },
+      onPageStep: (step) {
+        final cubit = _browserCubit;
+        if (cubit != null) {
+          cubit.changeDesignPage(cubit.state.browser.page + step);
+        }
+      },
+      onDiscardApprovalChanged: (approved) =>
+          _browserCubit?.approveDiscard(approved),
+      onSubmitRequested: () {
+        final cubit = _browserCubit;
+        if (cubit != null && cubit.state.canSubmit) {
+          async.unawaited(cubit.submit());
+        }
+      },
+      onCancelRequested: () {
+        final cubit = _browserCubit;
+        if (cubit != null && !cubit.state.pending) cubit.cancel();
+      },
+      onRetryRequested: () {
+        final cubit = _browserCubit;
+        if (cubit != null && !cubit.state.pending) {
+          async.unawaited(cubit.refreshDesigns());
+        }
+      },
+      onNewDesignRequested: () {
+        final cubit = _browserCubit;
+        if (cubit != null && !cubit.state.pending) cubit.open();
+      },
+      onRestoreOpenFocus: () {
+        final cubit = _cubit;
+        if (!_disposed &&
+            cubit != null &&
+            !cubit.isClosed &&
+            !cubit.state.modalOpen &&
+            !cubit.state.pending) {
+          _open.grabFocus();
+        }
+      },
+    );
     _subscription = _cubit?.stream.listen(_render);
     _render(_cubit?.state ?? const DesignState());
     if (_cubit == null) {
@@ -81,6 +127,20 @@ class DesignEditor3D {
   bool handleInput(InputEvent? event) => _browser.isOpen
       ? _browser.handleInput(event)
       : _configuration.handleInput(event);
+
+  // Native signals can arrive before an asynchronous stream projection. Every
+  // command therefore resolves the current shared state at dispatch time.
+  DesignCubit? get _browserCubit {
+    final cubit = _cubit;
+    if (_disposed ||
+        cubit == null ||
+        cubit.isClosed ||
+        !cubit.state.dialogOpen ||
+        cubit.state.mode != DesignDialogMode.open) {
+      return null;
+    }
+    return cubit;
+  }
 
   void _render(DesignState state) {
     if (_disposed) return;
@@ -167,6 +227,7 @@ class DesignEditor3D {
 
   void dispose() {
     _disposed = true;
+    _browser.detach();
     final subscription = _subscription;
     _subscription = null;
     if (subscription != null) async.unawaited(subscription.cancel());
