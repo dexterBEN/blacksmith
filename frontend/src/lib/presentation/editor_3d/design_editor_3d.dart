@@ -52,7 +52,42 @@ class DesignEditor3D {
     });
     _discard.toggled
         .connect(owner, (approved) => _cubit?.approveDiscard(approved));
-    _configuration = ResourceConfigurationEditor3D(owner, _cubit);
+    final packed = ResourceLoader.singleton.load(
+      'res://scenes/isometric_3d/resource_configuration_controls.tscn',
+    )! as PackedScene;
+    owner.getNodeT<Node>('DesignLayer')!.addChild(packed.instantiate()!);
+    _configuration = owner.getNodeT<ResourceConfigurationEditor3D>(
+      'DesignLayer/ConfigurationControls',
+    )!;
+    _configuration.configure(
+      onTextChanged: (text) => _dispatchConfiguration((cubit) {
+        if (!cubit.state.configurationDraft!.uncertain) {
+          cubit.changeResourceConfigurationText(text);
+        }
+      }),
+      onConsentChanged: (approved) => _dispatchConfiguration((cubit) {
+        final draft = cubit.state.configurationDraft!;
+        if (!draft.uncertain &&
+            cubit.deploymentEnabled &&
+            cubit.validDeploymentTarget) {
+          cubit.approveDeployment(approved);
+        }
+      }),
+      onSaveRequested: () => _dispatchConfiguration((cubit) {
+        async.unawaited(cubit.saveResourceConfiguration());
+      }),
+      onDeployRequested: () => _dispatchConfiguration((cubit) {
+        if (cubit.checksDeployment ||
+            cubit.deploymentEnabled &&
+                cubit.state.configurationDraft!.consent) {
+          async.unawaited(cubit.deployResourceConfiguration());
+        }
+      }),
+      onCancelRequested: () => _dispatchConfiguration((cubit) {
+        cubit.cancelResourceConfiguration();
+      }),
+    );
+    _configuration.resize(owner.getViewport()!.getVisibleRect().size);
     _browser = owner.getNodeT<DesignBrowser3D>(DesignBrowser3D.root)!;
     _browser.configure(
       onSearchChanged: (query) => _browserCubit?.searchDesigns(query),
@@ -122,6 +157,9 @@ class DesignEditor3D {
   late final DesignBrowser3D _browser;
   bool _wasOpen = false;
   bool _disposed = false;
+  DesignState? _configurationProjection;
+  ConfigurationCapabilities _configurationCapabilities =
+      const ConfigurationCapabilities();
   bool get isOpen =>
       (_cubit?.state.modalOpen ?? false) || (_cubit?.state.pending ?? false);
   bool handleInput(InputEvent? event) => _browser.isOpen
@@ -140,6 +178,54 @@ class DesignEditor3D {
       return null;
     }
     return cubit;
+  }
+
+  ConfigurationCapabilities _capabilitiesFor(DesignCubit? cubit) {
+    if (cubit == null ||
+        cubit.isClosed ||
+        cubit.state.configurationDraft == null) {
+      return const ConfigurationCapabilities();
+    }
+    return ConfigurationCapabilities(
+      checksDeployment: cubit.checksDeployment,
+      retriesDeployment: cubit.retriesDeployment,
+      deploymentEnabled: cubit.deploymentEnabled,
+      validDeploymentTarget: cubit.validDeploymentTarget,
+      deploymentReview: cubit.deploymentReview,
+    );
+  }
+
+  void _renderConfiguration() {
+    if (_disposed) return;
+    final cubit = _cubit;
+    // Getters read Cubit.state. Capture both synchronously from the live Cubit,
+    // never mix a queued stream snapshot with capabilities for a newer draft.
+    final state =
+        cubit == null || cubit.isClosed ? const DesignState() : cubit.state;
+    final capabilities = _capabilitiesFor(cubit);
+    _configurationProjection = state;
+    _configurationCapabilities = capabilities;
+    _configuration.render(state, capabilities);
+  }
+
+  void _dispatchConfiguration(void Function(DesignCubit) action) {
+    final cubit = _cubit;
+    if (_disposed || cubit == null || cubit.isClosed) return;
+    final draft = cubit.state.configurationDraft;
+    if (draft == null ||
+        cubit.state.pending ||
+        !identical(draft, _configurationProjection?.configurationDraft) ||
+        _capabilitiesFor(cubit).signature !=
+            _configurationCapabilities.signature) {
+      // An old button must not become a write, deployment or recovery command
+      // for another draft/mode. Show the current state and require a fresh intent.
+      _renderConfiguration();
+      return;
+    }
+    action(cubit);
+    // Native edits can arrive before stream delivery. Immediate projection keeps
+    // rapid text/consent events current and closes the duplicate-command window.
+    _renderConfiguration();
   }
 
   void _render(DesignState state) {
@@ -167,7 +253,7 @@ class DesignEditor3D {
     final creating = state.dialogOpen && !opening;
     _shade.setVisible(creating);
     _browser.render(state);
-    _configuration.render(state);
+    _renderConfiguration();
     _onModalChanged(blocked);
     if (_name.getText() != state.name) _name.setText(state.name);
     _name.setEditable(!state.pending);
@@ -227,6 +313,9 @@ class DesignEditor3D {
 
   void dispose() {
     _disposed = true;
+    _configuration.detach();
+    _configurationProjection = null;
+    _configurationCapabilities = const ConfigurationCapabilities();
     _browser.detach();
     final subscription = _subscription;
     _subscription = null;
