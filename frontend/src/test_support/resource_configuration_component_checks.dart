@@ -15,6 +15,7 @@ import '../lib/domain/models/resource_configuration_draft.dart';
 import '../lib/domain/models/resource_kind.dart';
 import '../lib/domain/models/storage_deployment.dart';
 import '../lib/presentation/editor_3d/design_editor_3d.dart';
+import '../lib/presentation/editor_3d/workspace_3d.dart';
 import '../lib/presentation/editor_3d/resource_configuration_editor_3d.dart';
 
 const _path = 'Shade/Dialog';
@@ -405,9 +406,18 @@ Future<void> _coordinator(SceneTree tree) async {
       DesignRepository(baseUrl: 'http://forbidden.invalid', client: _NoHttp());
   final resources = _Resources();
   final cubit = _Cubit(repository, grid, resources: resources);
-  final coordinator = DesignEditor3D(root, cubit, (_) {});
+  final coordinator =
+      root.getNodeT<DesignEditor3D>('DesignLayer/DesignControls')!;
+  designLayer.addChild(scene('resource_configuration_controls').instantiate()!);
   final component = root.getNodeT<ResourceConfigurationEditor3D>(
       'DesignLayer/ConfigurationControls')!;
+  final toolbar =
+      WorkspaceDesignToolbar(root.getNodeT<Control>(Workspace3D.root)!);
+  coordinator.configure(
+      cubit: cubit,
+      toolbar: toolbar,
+      configuration: component,
+      onModalChanged: (_) {});
   Button button(String name) => component.getNodeT<Button>('$_path/$name')!;
   final editor = component.getNodeT<TextEdit>('$_path/Json')!;
   _check(
@@ -494,6 +504,7 @@ Future<void> _coordinator(SceneTree tree) async {
   _check(cubit.commands.length == 2 && cubit.commands.last == 'save',
       'Fresh Save dispatch remains functional.');
   coordinator.dispose();
+  toolbar.dispose();
   final before = cubit.commands.length;
   cubit.project(_state(_draft(consent: true)));
   button('Save').pressed.emit();

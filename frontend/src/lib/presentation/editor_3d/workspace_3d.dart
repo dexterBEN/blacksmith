@@ -1,6 +1,7 @@
 import 'package:godot_dart/godot_dart.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/resource_kind.dart';
+import 'design_toolbar.dart';
 import 'resource_visuals_3d.dart';
 import 'speed_dial.dart';
 import 'workspace_layout.dart';
@@ -15,6 +16,7 @@ class Workspace3D {
       : _hasActiveDesign = hasActiveDesign,
         _onResourcesOpened = onResourcesOpened,
         _onResourcesClosed = onResourcesClosed {
+    _designToolbar = WorkspaceDesignToolbar(_control(root));
     _dial = _scene.getNodeT<SpeedDial>(speedDial)!;
     _dial.configure(
       beforeToggle: () => _closePanels(focusMain: false),
@@ -42,6 +44,10 @@ class Workspace3D {
   final void Function() _onResourcesOpened, _onResourcesClosed;
   final layout = WorkspaceLayout();
   late final SpeedDial _dial;
+  late final WorkspaceDesignToolbar _designToolbar;
+  DesignToolbarPort get designToolbar => _designToolbar;
+
+  void dispose() => _designToolbar.dispose();
   bool _blocked = false;
   bool _hadSelection = false;
   static const minimumWidth = WorkspaceLayout.minimumWindowWidth;
@@ -310,5 +316,102 @@ class Workspace3D {
         Vector2(
             x: local.x * rect.size.x / size.x,
             y: local.y * rect.size.y / size.y);
+  }
+}
+
+/// Workspace-local native toolbar adapter. No Cubit, DI or persistence access.
+class WorkspaceDesignToolbar implements DesignToolbarPort {
+  WorkspaceDesignToolbar(this._owner) {
+    Button button(String name) =>
+        _owner.getNodeT<Button>('Header/Rows/Actions/$name')!;
+    _new = button('NewDesign');
+    _open = button('OpenDesign');
+    _save = button('SaveDesign');
+    _copy = button('CopyDesignId');
+    _active = _owner.getNodeT<Label>('Header/Rows/Actions/ActiveDesign')!;
+    _creationTooltip = _new.getTooltipText();
+  }
+
+  final Control _owner;
+  late final Button _new, _open, _save, _copy;
+  late final Label _active;
+  late final String _creationTooltip;
+  final _disconnect = <void Function()>[];
+  int _generation = 0;
+  bool _disposed = false;
+
+  @override
+  void Function() bind(void Function(DesignToolbarIntent) onIntent) {
+    if (_disposed) return () {};
+    _release();
+    final generation = _generation;
+    for (final entry in {
+      _new: DesignToolbarIntent.newDesign,
+      _open: DesignToolbarIntent.open,
+      _save: DesignToolbarIntent.save,
+      _copy: DesignToolbarIntent.copyId,
+    }.entries) {
+      final button = entry.key;
+      final key = button.pressed.connect(_owner, () {
+        if (!_disposed &&
+            generation == _generation &&
+            button.isVisibleInTree() &&
+            !button.isDisabled()) {
+          onIntent(entry.value);
+        }
+      });
+      _disconnect.add(() => button.pressed.disconnect(key));
+    }
+    return () {
+      if (!_disposed && generation == _generation) _release();
+    };
+  }
+
+  void _release() {
+    _generation++;
+    for (final disconnect in _disconnect) {
+      disconnect();
+    }
+    _disconnect.clear();
+    for (final button in [_new, _open, _save, _copy]) {
+      button.setDisabled(true);
+    }
+  }
+
+  @override
+  void render(DesignToolbarViewState state) {
+    if (_disposed || _disconnect.isEmpty) return;
+    _new
+      ..setDisabled(!state.newEnabled)
+      ..setTooltipText(state.creationUnavailableReason ?? _creationTooltip);
+    _open.setDisabled(!state.openEnabled);
+    _save
+      ..setDisabled(!state.saveEnabled)
+      ..setText(state.saveText)
+      ..setTooltipText(state.saveTooltip);
+    _copy.setDisabled(!state.copyEnabled);
+    _active
+      ..setText(state.activeText)
+      ..setTooltipText(state.activeTooltip);
+  }
+
+  void _focus(Button button) {
+    if (!_disposed &&
+        _disconnect.isNotEmpty &&
+        button.isVisibleInTree() &&
+        !button.isDisabled()) {
+      button.grabFocus();
+    }
+  }
+
+  @override
+  void focusNew() => _focus(_new);
+  @override
+  void focusOpen() => _focus(_open);
+
+  void dispose() {
+    if (_disposed) return;
+    _release();
+    _disposed = true;
   }
 }

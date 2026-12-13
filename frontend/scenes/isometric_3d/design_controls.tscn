@@ -1,8 +1,10 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Theme" path="res://scenes/isometric_3d/workspace_dark.tres" id="1_theme"]
 
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/design_browser.tscn" id="2_browser"]
+
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/design_editor_3d.dart" id="3_script"]
 
 [node name="DesignControls" type="Control"]
 layout_mode = 3
@@ -13,6 +15,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 theme = ExtResource("1_theme")
+script = ExtResource("3_script")
 
 [node name="Shade" type="ColorRect" parent="."]
 visible = false
