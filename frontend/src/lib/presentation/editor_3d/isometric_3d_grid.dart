@@ -15,6 +15,7 @@ import 'resource_palette_3d.dart';
 import 'resource_picker_draft.dart';
 import 'resource_visuals_3d.dart';
 import 'design_editor_3d.dart';
+import 'resource_configuration_editor_3d.dart';
 import 'workspace_3d.dart';
 
 part 'isometric_3d_grid.g.dart';
@@ -64,7 +65,7 @@ class Isometric3DGrid extends Node3D {
       final bloc = _bloc;
       if (!_active ||
           !_hasActiveDesign ||
-          (_designEditor?.isOpen ?? false) ||
+          _designBlocked ||
           bloc == null ||
           bloc.isClosed ||
           bloc.state.selected != target) {
@@ -119,24 +120,43 @@ class Isometric3DGrid extends Node3D {
       _ownsBloc = true;
     }
     final bloc = _bloc!;
-    _designEditor = DesignEditor3D(
-        this, di.sl.isRegistered<DesignCubit>() ? di.sl<DesignCubit>() : null,
-        (open) {
-      if (getNodeT<Node3D>('GridRoot')!.isVisible() != _hasActiveDesign) {
-        _renderState(bloc.state, blocked: open);
-      } else {
-        _renderPalette(bloc.state, blocked: open);
-      }
-    });
+    _designEditor = getNodeT<DesignEditor3D>('DesignLayer/DesignControls')!;
+    // Physical lifetime belongs to this composition root, not its attached
+    // child. Reconfiguration of DesignControls only reuses this sibling.
+    var configuration =
+        hasNode(NodePath.fromString('DesignLayer/ConfigurationControls'))
+            ? getNodeT<ResourceConfigurationEditor3D>(
+                'DesignLayer/ConfigurationControls')
+            : null;
+    if (configuration == null) {
+      final packed = ResourceLoader.singleton.load(
+              'res://scenes/isometric_3d/resource_configuration_controls.tscn')!
+          as PackedScene;
+      getNodeT<Node>('DesignLayer')!.addChild(packed.instantiate()!);
+      configuration = getNodeT<ResourceConfigurationEditor3D>(
+          'DesignLayer/ConfigurationControls')!;
+    }
+    // Workspace/toolbar must exist before the editor publishes its first state.
+    // Palette, grid and shared dependencies have already been initialized above.
     _workspace = Workspace3D(this,
         hasActiveDesign: () => _hasActiveDesign,
         onResourcesOpened: () => _palette?.open(),
         onResourcesClosed: () => _palette?.close(),
         configureStorage: () {
-          if (_active &&
-              !(_designEditor?.isOpen ?? false) &&
-              di.sl.isRegistered<DesignCubit>()) {
+          if (_active && !_designBlocked && di.sl.isRegistered<DesignCubit>()) {
             di.sl<DesignCubit>().openResourceConfiguration();
+          }
+        });
+    _designEditor!.configure(
+        cubit: di.sl.isRegistered<DesignCubit>() ? di.sl<DesignCubit>() : null,
+        toolbar: _workspace!.designToolbar,
+        configuration: configuration,
+        onModalChanged: (open) {
+          if (!_active) return;
+          if (getNodeT<Node3D>('GridRoot')!.isVisible() != _hasActiveDesign) {
+            _renderState(bloc.state, blocked: open);
+          } else {
+            _renderPalette(bloc.state, blocked: open);
           }
         });
     _resizeWorkspace();
@@ -163,7 +183,7 @@ class Isometric3DGrid extends Node3D {
       return;
     }
     if (_active &&
-        !(_designEditor?.isOpen ?? false) &&
+        !_designBlocked &&
         (_workspace?.handleInput(event) ?? false)) {
       getViewport()!.setInputAsHandled();
     }
@@ -174,7 +194,7 @@ class Isometric3DGrid extends Node3D {
     final bloc = _bloc;
     if (!_active ||
         !_hasActiveDesign ||
-        (_designEditor?.isOpen ?? false) ||
+        _designBlocked ||
         bloc == null ||
         bloc.isClosed ||
         event is! InputEventMouseButton ||
@@ -223,6 +243,14 @@ class Isometric3DGrid extends Node3D {
     GD.print(Variant('[Isometric3DGrid] Selected tile: ${selected ?? "none"}'));
   }
 
+  // Input permission belongs to shared state. Removing a presentation component
+  // must not unblock the board while its request or modal state survives.
+  bool get _designBlocked {
+    final cubit =
+        di.sl.isRegistered<DesignCubit>() ? di.sl<DesignCubit>() : null;
+    return cubit != null && (cubit.state.modalOpen || cubit.state.pending);
+  }
+
   bool get _hasActiveDesign =>
       di.sl.isRegistered<DesignCubit>() &&
       di.sl<DesignCubit>().state.active != null;
@@ -257,7 +285,7 @@ class Isometric3DGrid extends Node3D {
       _bloc?.add(const ClearTileSelection());
     }
     _renderSelection(available ? state.selected : null);
-    _renderPalette(state, blocked: blocked ?? (_designEditor?.isOpen ?? false));
+    _renderPalette(state, blocked: blocked ?? _designBlocked);
     final root = _resourceRoot!;
     for (final position in _resources.keys.toList()) {
       if (state.tiles[position] != _resources[position]!.kind) {
@@ -303,6 +331,7 @@ class Isometric3DGrid extends Node3D {
     _active = false;
     _designEditor?.dispose();
     _designEditor = null;
+    _workspace?.dispose();
     final subscription = _stateSubscription;
     _stateSubscription = null;
     if (subscription != null) async.unawaited(subscription.cancel());

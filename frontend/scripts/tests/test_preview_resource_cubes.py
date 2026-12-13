@@ -19,6 +19,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.scenes.mkdir(parents=True)
         for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
                               ('design_browser.tscn', 'design_browser_3d.dart'),
+                              ('design_controls.tscn', 'design_editor_3d.dart'),
                               ('resource_configuration_controls.tscn',
                                'resource_configuration_editor_3d.dart')]:
             (self.scenes / scene).write_text(
@@ -50,6 +51,7 @@ class NativePreviewAttachments(unittest.TestCase):
 
     def test_rejects_unexpected_dart_reference_before_import(self):
         for location in ['unexpected.tscn', 'speed_dial.tscn',
+                         'design_controls.tscn',
                          'resource_configuration_controls.tscn']:
             with self.subTest(location=location):
                 path = self.scenes / location
@@ -76,6 +78,19 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertIn('[node name="Shade" type="ColorRect" parent="."]\nvisible = false', contents)
         self.assertIn('[node name="Json" type="TextEdit" parent="Shade/Dialog"]', contents)
         self.assertIn('I approve this target and possible Google Cloud charges.', contents)
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_design_editor_exclusion_preserves_real_browser_and_dialog(self):
+        source = MODULE.parents[1].parent / 'scenes/isometric_3d/design_controls.tscn'
+        original = source.read_bytes()
+        target = self.scenes / source.name
+        target.write_bytes(original)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('design_editor_3d.dart', contents)
+        self.assertIn('theme = ExtResource("1_theme")', contents)
+        self.assertIn('[node name="Shade" type="ColorRect" parent="."]\nvisible = false', contents)
+        self.assertIn('[node name="DesignBrowser" parent="." instance=ExtResource("2_browser")]', contents)
         self.assertEqual(source.read_bytes(), original)
 
 

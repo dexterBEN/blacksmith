@@ -28,6 +28,7 @@ def strip_dart_attachments(project):
     attachments = {
         'speed_dial.tscn': 'speed_dial.dart',
         'design_browser.tscn': 'design_browser_3d.dart',
+        'design_controls.tscn': 'design_editor_3d.dart',
         'resource_configuration_controls.tscn': 'resource_configuration_editor_3d.dart',
     }
     for scene, script in attachments.items():

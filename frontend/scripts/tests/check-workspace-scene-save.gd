@@ -8,6 +8,26 @@ const SCENE = "res://main.tscn"
 const CANVAS = "Body/Center/Canvas"
 const DIAL = "Body/Center/SpeedDial"
 const CONFIGURATION = "res://scenes/isometric_3d/resource_configuration_controls.tscn"
+const DESIGN = "res://scenes/isometric_3d/design_controls.tscn"
+
+func _save_design():
+	var packed = ResourceLoader.load(DESIGN, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	var scene = packed.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+	var browser = scene.get_node_or_null("DesignBrowser")
+	if not scene is Control or scene.get_script() == null or scene.get_script().resource_path != "res://src/lib/presentation/editor_3d/design_editor_3d.dart" or scene.mouse_filter != Control.MOUSE_FILTER_IGNORE or scene.theme.resource_path != "res://scenes/isometric_3d/workspace_dark.tres" or scene.anchor_right != 1.0 or scene.anchor_bottom != 1.0:
+		push_error("Design Editor attachment/theme/layout lost after editor save")
+		scene.free()
+		return false
+	if scene.get_child_count() != 2 or scene.get_child(0).name != "Shade" or scene.get_child(1) != browser or scene.get_node("Shade").visible or not scene.get_node("Shade/Dialog/Name") is LineEdit or browser.get_script() == null or browser.get_script().resource_path != "res://src/lib/presentation/editor_3d/design_browser_3d.dart":
+		push_error("Design Editor children/browser attachment lost after editor save")
+		scene.free()
+		return false
+	var saved = PackedScene.new()
+	var result = saved.pack(scene)
+	if result == OK:
+		result = ResourceSaver.save(saved, DESIGN)
+	scene.free()
+	return result == OK
 
 func _save_configuration():
 	var packed = ResourceLoader.load(CONFIGURATION, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
@@ -33,6 +53,9 @@ func _save_configuration():
 
 func _initialize():
 	for cycle in range(2):
+		if not _save_design():
+			quit(1)
+			return
 		if not _save_configuration():
 			quit(1)
 			return
@@ -60,6 +83,12 @@ func _initialize():
 				return
 			var invalid_defaults = dial.visible or not welcome is Control or not welcome.visible
 			if path == SCENE:
+				var editor = scene.get_node_or_null("DesignLayer/DesignControls")
+				if not editor is Control or editor.get_script() == null or editor.get_script().resource_path != "res://src/lib/presentation/editor_3d/design_editor_3d.dart" or scene.get_node("DesignLayer").get_child_count() != 1:
+					push_error("Design Editor attachment or sibling serialization changed")
+					scene.free()
+					quit(1)
+					return
 				invalid_defaults = invalid_defaults or scene.get_node("GridRoot").visible or scene.get_node("ResourceRoot").visible
 			if invalid_defaults:
 				push_error("Empty workspace defaults changed after editor save: " + path)
@@ -82,5 +111,5 @@ func _initialize():
 				push_error("Could not save workspace regression fixture: " + path)
 				quit(1)
 				return
-	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true configuration_attachment=true")
+	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true configuration_attachment=true design_editor_attachment=true sibling_not_serialized=true")
 	quit()

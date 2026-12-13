@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:godot_dart/godot_dart.dart';
 import 'workspace_test_input.dart';
 import '../lib/presentation/editor_3d/design_browser_3d.dart';
+import '../lib/presentation/editor_3d/design_editor_3d.dart';
 import '../lib/presentation/editor_3d/resource_configuration_editor_3d.dart';
 import 'package:http/http.dart' as http;
 import '../lib/core/di/service_locator.dart' as di;
@@ -248,6 +249,33 @@ void afterStartup() {
         _check(_resourceClient.puts == 2,
             'Double submit cannot send a second write.');
         await _capture(scene, 'save_pending.png');
+        // A missing/detached view cannot release global pending permissions.
+        // Exercise actual native input before restoring composition by reload.
+        final selectedBeforeDetach = grid.state.selected;
+        final designEditor =
+            scene.getNodeT<DesignEditor3D>('DesignLayer/DesignControls')!;
+        designEditor.detach();
+        designEditor.detach();
+        final blockedPoint =
+            const GridLayout3D().worldPosition(const GridPos(5, 5));
+        final blockedScreenPoint = Workspace3D.project(
+            scene,
+            (scene as Node3D).toGlobal(
+                Vector3(x: blockedPoint.x, y: .12, z: blockedPoint.z)));
+        _check(
+            selectedBeforeDetach != const GridPos(5, 5) &&
+                Workspace3D.canvasRect(scene).hasPoint(blockedScreenPoint),
+            'The pending input probe targets a different visible board tile.');
+        await _click(scene, blockedScreenPoint);
+        await _settle(scene);
+        _check(
+            cubit.state.pending &&
+                _resourceClient.held &&
+                grid.state.selected == selectedBeforeDetach &&
+                _resourceClient.puts == 2,
+            'Detaching the editor cannot unblock native grid picking or duplicate a pending write.');
+        GD.print(Variant(
+            'BLACKSMITH_ISSUE101_DETACHED_PENDING_INPUT_PASSED native_input=true writes=0'));
         final pendingScene = scene.getInstanceId();
         final pendingComponent = scene
             .getNodeT<ResourceConfigurationEditor3D>(

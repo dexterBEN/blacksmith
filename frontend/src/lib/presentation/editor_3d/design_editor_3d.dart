@@ -1,71 +1,249 @@
 import 'dart:async' as async;
+import 'dart:ffi';
 import 'dart:math' as math;
 import 'package:godot_dart/godot_dart.dart';
 import '../../domain/bloc/design/design_cubit.dart';
-import 'workspace_3d.dart';
+import 'design_toolbar.dart';
 import 'design_browser_3d.dart';
 import 'resource_configuration_editor_3d.dart';
 
-/// Presentation only: native controls and the scene-owned state subscription.
-/// The shared Cubit, request, active Design and discard policy outlive scenes.
-class DesignEditor3D {
-  DesignEditor3D(Node owner, this._cubit, this._onModalChanged) {
-    _controls = owner.getNodeT<Control>('DesignLayer/DesignControls')!;
-    _new =
-        owner.getNodeT<Button>('${Workspace3D.header}/Rows/Actions/NewDesign')!;
-    _open = owner
-        .getNodeT<Button>('${Workspace3D.header}/Rows/Actions/OpenDesign')!;
-    _save = owner
-        .getNodeT<Button>('${Workspace3D.header}/Rows/Actions/SaveDesign')!;
-    _copy = owner
-        .getNodeT<Button>('${Workspace3D.header}/Rows/Actions/CopyDesignId')!;
-    _open.pressed.connect(owner, () {
-      if (_cubit != null) async.unawaited(_cubit.browseDesigns());
+part 'design_editor_3d.g.dart';
+
+/// Scene-owned feature coordinator. Shared state and requests outlive this view.
+/// The composition root supplies the toolbar and the root-owned sibling view.
+@GodotScript()
+class DesignEditor3D extends Control {
+  @pragma('vm:entry-point')
+  static ExtensionTypeInfo<DesignEditor3D> get sTypeInfo =>
+      _$DesignEditor3DTypeInfo();
+  @override
+  ExtensionTypeInfo<DesignEditor3D> get typeInfo => sTypeInfo;
+  @pragma('vm:entry-point')
+  DesignEditor3D() : super();
+  @pragma('vm:entry-point')
+  DesignEditor3D.withNonNullOwner(Pointer<Void> owner)
+      : super.withNonNullOwner(owner);
+
+  DesignCubit? _cubit;
+  DesignToolbarPort? _toolbar;
+  ResourceConfigurationEditor3D? _configuration;
+  void Function(bool)? _onModalChanged;
+  async.StreamSubscription<DesignState>? _subscription;
+  void Function()? _releaseToolbar, _releaseReady;
+  final _disconnect = <void Function()>[];
+  late final Panel _dialog;
+  late final ColorRect _shade;
+  late final Button _create, _cancel;
+  late final Label _feedback;
+  late final LineEdit _name;
+  late final CheckButton _discard;
+  late final DesignBrowser3D _browser;
+  bool _active = false,
+      _initialized = false,
+      _configured = false,
+      _bound = false;
+  bool _projecting = false, _wasOpen = false;
+  int _generation = 0;
+  DesignState? _configurationProjection;
+  ConfigurationCapabilities _configurationCapabilities =
+      const ConfigurationCapabilities();
+
+  bool get _canRender => _active && _initialized && _configured && _bound;
+  bool _current(int generation) =>
+      _active && _configured && generation == _generation;
+  DesignCubit? get _currentCubit {
+    final cubit = _cubit;
+    return _canRender && cubit != null && !cubit.isClosed ? cubit : null;
+  }
+
+  DesignCubit? get _commandCubit => _projecting ? null : _currentCubit;
+  bool get isOpen {
+    final state = _currentCubit?.state;
+    return state != null && (state.modalOpen || state.pending);
+  }
+
+  /// Call after sibling entry/readiness. Pre-ready configuration is staged;
+  /// reinsertion never resurrects the old owner and needs explicit configuration.
+  void configure({
+    DesignCubit? cubit,
+    DesignToolbarPort? toolbar,
+    ResourceConfigurationEditor3D? configuration,
+    required void Function(bool) onModalChanged,
+  }) {
+    detach();
+    _cubit = cubit;
+    _toolbar = toolbar;
+    _configuration = configuration;
+    _onModalChanged = onModalChanged;
+    _configured = true;
+    _activate();
+  }
+
+  @override
+  void vEnterTree() {
+    if (Engine.singleton.isEditorHint()) return;
+    _active = true;
+    if (_initialized) {
+      _shade.setVisible(false);
+      // Child enter callbacks follow ours; ready need not repeat on reinsertion.
+      final generation = _generation;
+      async.Timer.run(() {
+        if (_current(generation)) _activate();
+      });
+    }
+  }
+
+  @override
+  void vReady() {
+    if (Engine.singleton.isEditorHint()) return;
+    if (!_initialized) {
+      _shade = getNodeT<ColorRect>('Shade')!;
+      _dialog = getNodeT<Panel>('Shade/Dialog')!;
+      _name = _dialog.getNodeT<LineEdit>('Name')!;
+      _discard = _dialog.getNodeT<CheckButton>('Discard')!;
+      _feedback = _dialog.getNodeT<Label>('Feedback')!;
+      _create = _dialog.getNodeT<Button>('Create')!;
+      _cancel = _dialog.getNodeT<Button>('Cancel')!;
+      _browser = getNodeT<DesignBrowser3D>('DesignBrowser')!;
+      _initialized = true;
+      _shade.setVisible(false);
+      _create.setDisabled(true);
+      _cancel.setDisabled(true);
+    }
+    _activate();
+    resize(getViewport()!.getVisibleRect().size);
+  }
+
+  void _activate() {
+    if (!_active || !_initialized || !_configured || _bound) return;
+    final generation = _generation;
+    final configuration = _configuration;
+    if (configuration != null && !configuration.isNodeReady()) {
+      if (_releaseReady == null) {
+        final key = configuration.ready.connect(this, () {
+          // Activation disconnects this key; finish the signal's synchronous
+          // subscription iteration before changing its connections (0.11).
+          async.scheduleMicrotask(() {
+            if (_current(generation)) _activate();
+          });
+        });
+        _releaseReady = () => configuration.ready.disconnect(key);
+      }
+      return;
+    }
+    _releaseReady?.call();
+    _releaseReady = null;
+    _bound = true;
+    _bindSignals(generation);
+    _bindChildren(generation);
+    _releaseToolbar = _toolbar?.bind((intent) {
+      if (_current(generation)) _toolbarIntent(intent);
     });
-    _save.pressed.connect(owner, () {
-      if (_cubit != null) async.unawaited(_cubit.save());
-    });
-    _copy.pressed.connect(owner, () {
-      final id = _cubit?.state.active?.id;
-      if (id != null) DisplayServer.singleton.clipboardSet(id);
-    });
-    _active = owner.getNodeT<Label>(Workspace3D.status)!;
-    _shade = _controls.getNodeT<ColorRect>('Shade')!;
-    _dialog = _shade.getNodeT<Panel>('Dialog')!;
-    _name = _dialog.getNodeT<LineEdit>('Name')!;
-    _discard = _dialog.getNodeT<CheckButton>('Discard')!;
-    _feedback = _dialog.getNodeT<Label>('Feedback')!;
-    _create = _dialog.getNodeT<Button>('Create')!;
-    _cancel = _dialog.getNodeT<Button>('Cancel')!;
-    _new.pressed.connect(owner, () => _cubit?.open());
-    _cancel.pressed.connect(owner, () => _cubit?.cancel());
-    _create.pressed.connect(owner, () {
-      final cubit = _cubit;
-      if (cubit != null) async.unawaited(cubit.submit());
-    });
-    _name.textChanged.connect(owner, (name) => _cubit?.changeName(name));
-    _name.textSubmitted.connect(owner, (_) {
-      final cubit = _cubit;
-      if (cubit != null && cubit.state.canSubmit) {
-        async.unawaited(cubit.submit());
+    final cubit = _cubit;
+    if (cubit != null && !cubit.isClosed) {
+      _subscription = cubit.stream.listen((_) {
+        if (_current(generation)) _renderCurrent();
+      });
+    }
+    _renderCurrent();
+    resize(getViewport()!.getVisibleRect().size);
+  }
+
+  void _connectButton(Button button, int generation, void Function() action) {
+    final key = button.pressed.connect(this, () {
+      if (_current(generation) &&
+          !_projecting &&
+          button.isVisibleInTree() &&
+          !button.isDisabled()) {
+        action();
       }
     });
-    _discard.toggled
-        .connect(owner, (approved) => _cubit?.approveDiscard(approved));
-    final packed = ResourceLoader.singleton.load(
-      'res://scenes/isometric_3d/resource_configuration_controls.tscn',
-    )! as PackedScene;
-    owner.getNodeT<Node>('DesignLayer')!.addChild(packed.instantiate()!);
-    _configuration = owner.getNodeT<ResourceConfigurationEditor3D>(
-      'DesignLayer/ConfigurationControls',
-    )!;
-    _configuration.configure(
-      onTextChanged: (text) => _dispatchConfiguration((cubit) {
+    _disconnect.add(() => button.pressed.disconnect(key));
+  }
+
+  DesignCubit? get _newCubit {
+    final cubit = _commandCubit;
+    return cubit != null &&
+            cubit.state.dialogOpen &&
+            cubit.state.mode == DesignDialogMode.create &&
+            !cubit.state.pending
+        ? cubit
+        : null;
+  }
+
+  void _dispatchNew(void Function(DesignCubit) action) {
+    final cubit = _newCubit;
+    if (cubit == null) return;
+    action(cubit);
+    _renderCurrent();
+  }
+
+  void _submitNew() => _dispatchNew((cubit) {
+        if (cubit.state.canSubmit) async.unawaited(cubit.submit());
+      });
+
+  void _bindSignals(int generation) {
+    _connectButton(_cancel, generation, () => _dispatchNew((c) => c.cancel()));
+    _connectButton(_create, generation, _submitNew);
+    final nameKey = _name.textChanged.connect(this, (value) {
+      if (_current(generation) &&
+          _name.isVisibleInTree() &&
+          _name.isEditable()) {
+        _dispatchNew((c) => c.changeName(value));
+      }
+    });
+    _disconnect.add(() => _name.textChanged.disconnect(nameKey));
+    final submitKey = _name.textSubmitted.connect(this, (_) {
+      if (_current(generation) && _name.isVisibleInTree()) _submitNew();
+    });
+    _disconnect.add(() => _name.textSubmitted.disconnect(submitKey));
+    final discardKey = _discard.toggled.connect(this, (approved) {
+      if (_current(generation) &&
+          _discard.isVisibleInTree() &&
+          !_discard.isDisabled()) {
+        _dispatchNew((c) {
+          if (c.state.requiresDiscard) c.approveDiscard(approved);
+        });
+      }
+    });
+    _disconnect.add(() => _discard.toggled.disconnect(discardKey));
+  }
+
+  void _toolbarIntent(DesignToolbarIntent intent) {
+    final cubit = _commandCubit;
+    if (cubit == null || cubit.state.modalOpen || cubit.state.pending) return;
+    switch (intent) {
+      case DesignToolbarIntent.newDesign:
+        cubit.open();
+      case DesignToolbarIntent.open:
+        if (cubit.supportsPersistence) async.unawaited(cubit.browseDesigns());
+      case DesignToolbarIntent.save:
+        if (cubit.state.active != null && cubit.state.canSave) {
+          async.unawaited(cubit.save());
+        }
+      case DesignToolbarIntent.copyId:
+        final id = cubit.state.active?.id;
+        if (id != null && id.isNotEmpty) {
+          DisplayServer.singleton.clipboardSet(id);
+        }
+        return;
+    }
+    _renderCurrent();
+  }
+
+  void _bindChildren(int generation) {
+    DesignCubit? browserCubit() => _current(generation) ? _browserCubit : null;
+    void configurationCommand(void Function(DesignCubit) action) {
+      if (_current(generation)) _dispatchConfiguration(action);
+    }
+
+    _configuration?.configure(
+      onTextChanged: (text) => configurationCommand((cubit) {
         if (!cubit.state.configurationDraft!.uncertain) {
           cubit.changeResourceConfigurationText(text);
         }
       }),
-      onConsentChanged: (approved) => _dispatchConfiguration((cubit) {
+      onConsentChanged: (approved) => configurationCommand((cubit) {
         final draft = cubit.state.configurationDraft!;
         if (!draft.uncertain &&
             cubit.deploymentEnabled &&
@@ -73,111 +251,72 @@ class DesignEditor3D {
           cubit.approveDeployment(approved);
         }
       }),
-      onSaveRequested: () => _dispatchConfiguration((cubit) {
+      onSaveRequested: () => configurationCommand((cubit) {
         async.unawaited(cubit.saveResourceConfiguration());
       }),
-      onDeployRequested: () => _dispatchConfiguration((cubit) {
+      onDeployRequested: () => configurationCommand((cubit) {
         if (cubit.checksDeployment ||
             cubit.deploymentEnabled &&
                 cubit.state.configurationDraft!.consent) {
           async.unawaited(cubit.deployResourceConfiguration());
         }
       }),
-      onCancelRequested: () => _dispatchConfiguration((cubit) {
-        cubit.cancelResourceConfiguration();
-      }),
+      onCancelRequested: () =>
+          configurationCommand((cubit) => cubit.cancelResourceConfiguration()),
     );
-    _configuration.resize(owner.getViewport()!.getVisibleRect().size);
-    _browser = owner.getNodeT<DesignBrowser3D>(DesignBrowser3D.root)!;
     _browser.configure(
-      onSearchChanged: (query) => _browserCubit?.searchDesigns(query),
+      onSearchChanged: (query) => browserCubit()?.searchDesigns(query),
       onDesignSelected: (id) {
-        final cubit = _browserCubit;
+        final cubit = browserCubit();
         cubit?.selectDesign(id);
         return cubit?.state.openId ?? '';
       },
       onPageStep: (step) {
-        final cubit = _browserCubit;
+        final cubit = browserCubit();
         if (cubit != null) {
           cubit.changeDesignPage(cubit.state.browser.page + step);
         }
       },
       onDiscardApprovalChanged: (approved) =>
-          _browserCubit?.approveDiscard(approved),
+          browserCubit()?.approveDiscard(approved),
       onSubmitRequested: () {
-        final cubit = _browserCubit;
+        final cubit = browserCubit();
         if (cubit != null && cubit.state.canSubmit) {
           async.unawaited(cubit.submit());
         }
       },
-      onCancelRequested: () {
-        final cubit = _browserCubit;
-        if (cubit != null && !cubit.state.pending) cubit.cancel();
-      },
+      onCancelRequested: () => browserCubit()?.cancel(),
       onRetryRequested: () {
-        final cubit = _browserCubit;
-        if (cubit != null && !cubit.state.pending) {
-          async.unawaited(cubit.refreshDesigns());
-        }
+        final cubit = browserCubit();
+        if (cubit != null) async.unawaited(cubit.refreshDesigns());
       },
-      onNewDesignRequested: () {
-        final cubit = _browserCubit;
-        if (cubit != null && !cubit.state.pending) cubit.open();
-      },
+      onNewDesignRequested: () => browserCubit()?.open(),
       onRestoreOpenFocus: () {
-        final cubit = _cubit;
-        if (!_disposed &&
+        final cubit = _currentCubit;
+        if (_current(generation) &&
             cubit != null &&
-            !cubit.isClosed &&
             !cubit.state.modalOpen &&
             !cubit.state.pending) {
-          _open.grabFocus();
+          _toolbar?.focusOpen();
         }
       },
     );
-    _subscription = _cubit?.stream.listen(_render);
-    _render(_cubit?.state ?? const DesignState());
-    if (_cubit == null) {
-      _new.setTooltipText(
-          'Design creation is unavailable in this isolated preview.');
-    }
   }
 
-  final DesignCubit? _cubit;
-  final void Function(bool) _onModalChanged;
-  async.StreamSubscription<DesignState>? _subscription;
-  late final Control _controls;
-  late final Panel _dialog;
-  late final ColorRect _shade;
-  late final Button _new, _create, _cancel, _open, _save, _copy;
-  late final Label _active, _feedback;
-  late final LineEdit _name;
-  late final CheckButton _discard;
-  late final ResourceConfigurationEditor3D _configuration;
-  late final DesignBrowser3D _browser;
-  bool _wasOpen = false;
-  bool _disposed = false;
-  DesignState? _configurationProjection;
-  ConfigurationCapabilities _configurationCapabilities =
-      const ConfigurationCapabilities();
-  bool get isOpen =>
-      (_cubit?.state.modalOpen ?? false) || (_cubit?.state.pending ?? false);
-  bool handleInput(InputEvent? event) => _browser.isOpen
-      ? _browser.handleInput(event)
-      : _configuration.handleInput(event);
+  bool handleInput(InputEvent? event) =>
+      _canRender &&
+      (_browser.isOpen
+          ? _browser.handleInput(event)
+          : (_configuration?.handleInput(event) ?? false));
 
-  // Native signals can arrive before an asynchronous stream projection. Every
-  // command therefore resolves the current shared state at dispatch time.
   DesignCubit? get _browserCubit {
-    final cubit = _cubit;
-    if (_disposed ||
-        cubit == null ||
-        cubit.isClosed ||
-        !cubit.state.dialogOpen ||
-        cubit.state.mode != DesignDialogMode.open) {
-      return null;
-    }
-    return cubit;
+    final cubit = _commandCubit;
+    return cubit != null &&
+            cubit.state.dialogOpen &&
+            cubit.state.mode == DesignDialogMode.open &&
+            !cubit.state.pending
+        ? cubit
+        : null;
   }
 
   ConfigurationCapabilities _capabilitiesFor(DesignCubit? cubit) {
@@ -196,7 +335,7 @@ class DesignEditor3D {
   }
 
   void _renderConfiguration() {
-    if (_disposed) return;
+    if (!_canRender) return;
     final cubit = _cubit;
     // Getters read Cubit.state. Capture both synchronously from the live Cubit,
     // never mix a queued stream snapshot with capabilities for a newer draft.
@@ -205,12 +344,12 @@ class DesignEditor3D {
     final capabilities = _capabilitiesFor(cubit);
     _configurationProjection = state;
     _configurationCapabilities = capabilities;
-    _configuration.render(state, capabilities);
+    _configuration?.render(state, capabilities);
   }
 
   void _dispatchConfiguration(void Function(DesignCubit) action) {
-    final cubit = _cubit;
-    if (_disposed || cubit == null || cubit.isClosed) return;
+    final cubit = _commandCubit;
+    if (cubit == null) return;
     final draft = cubit.state.configurationDraft;
     if (draft == null ||
         cubit.state.pending ||
@@ -228,67 +367,85 @@ class DesignEditor3D {
     _renderConfiguration();
   }
 
-  void _render(DesignState state) {
-    if (_disposed) return;
+  void _renderCurrent() {
+    if (!_canRender) return;
+    final generation = _generation;
+    final cubit = _cubit;
+    final available = cubit != null && !cubit.isClosed;
+    final state = available ? cubit.state : const DesignState();
     final blocked = state.modalOpen || state.pending;
     final opening = state.mode == DesignDialogMode.open;
-    _new.setDisabled(_cubit == null || blocked);
-    _open.setDisabled(!(_cubit?.supportsPersistence ?? false) || blocked);
-    _save
-      ..setDisabled(state.active == null || !state.canSave || blocked)
-      ..setText(state.saveUncertain ? 'Check Save' : 'Save')
-      ..setTooltipText(state.persistenceMessage);
-    _copy.setDisabled(
-        state.active == null || state.active!.id.isEmpty || blocked);
-    _active.setText(state.active == null
+    final activeText = state.active == null
         ? state.pending
             ? (state.status == DesignStatus.loading
                 ? 'Opening Design…'
                 : 'Creating Design…')
             : 'No active Design · Create or open a Design'
-        : '${state.active!.name} · ${state.persistenceMessage}');
-    _active.setTooltipText(state.active == null
-        ? _active.getText()
-        : '${_active.getText()}\nDesign ID: ${state.active!.id}');
-    final creating = state.dialogOpen && !opening;
-    _shade.setVisible(creating);
-    _browser.render(state);
-    _renderConfiguration();
-    _onModalChanged(blocked);
-    if (_name.getText() != state.name) _name.setText(state.name);
-    _name.setEditable(!state.pending);
-    _discard
-      ..setText(opening
-          ? 'Replace unsaved placements after a successful load'
-          : 'Clear unsaved placements after creation')
-      ..setVisible(state.requiresDiscard)
-      ..setDisabled(state.pending)
-      ..setPressedNoSignal(state.discardApproved);
-    _create
-      ..setDisabled(!state.canSubmit)
-      ..setText(state.pending
-          ? (opening ? 'Opening…' : 'Creating…')
-          : (opening ? 'Open' : 'Create'));
-    _cancel.setDisabled(state.pending);
-    _feedback.setText(state.pending
-        ? (opening
-            ? 'Opening Design… Local placements are preserved until loading succeeds.'
-            : 'Creating Design… Please wait. Closing this dialog cannot cancel a request already sent.')
-        : state.error ??
-            (state.requiresDiscard
-                ? (opening
-                    ? 'Unsaved local placements will be replaced only after a successful load.'
-                    : 'Current placements are unsaved. Confirm clearing them only after the API creates the new Design.')
-                : (opening
-                    ? 'Loads all supported Cloud Storage placements and existing configurations. No GCP operations.'
-                    : 'The new Design starts empty. Save Cloud Storage placements explicitly; no bucket settings are invented.')));
-    if (creating && !_wasOpen) _name.grabFocus();
-    if (!state.modalOpen && _wasOpen) _new.grabFocus();
-    _wasOpen = creating;
+        : '${state.active!.name} · ${state.persistenceMessage}';
+    _projecting = true;
+    try {
+      _toolbar?.render(DesignToolbarViewState(
+        newEnabled: available && !blocked,
+        openEnabled: available && cubit.supportsPersistence && !blocked,
+        saveEnabled: state.active != null && state.canSave && !blocked,
+        copyEnabled:
+            state.active != null && state.active!.id.isNotEmpty && !blocked,
+        saveText: state.saveUncertain ? 'Check Save' : 'Save',
+        saveTooltip: state.persistenceMessage,
+        activeText: activeText,
+        activeTooltip: state.active == null
+            ? activeText
+            : '$activeText\nDesign ID: ${state.active!.id}',
+        creationUnavailableReason: available
+            ? null
+            : 'Design creation is unavailable in this isolated preview.',
+      ));
+      if (!_current(generation)) return;
+      final creating = state.dialogOpen && !opening;
+      _shade.setVisible(creating);
+      _browser.render(state);
+      if (!_current(generation)) return;
+      _renderConfiguration();
+      _onModalChanged?.call(blocked);
+      if (!_current(generation)) return;
+      if (_name.getText() != state.name) _name.setText(state.name);
+      _name.setEditable(!state.pending);
+      _discard
+        ..setText(opening
+            ? 'Replace unsaved placements after a successful load'
+            : 'Clear unsaved placements after creation')
+        ..setVisible(state.requiresDiscard)
+        ..setDisabled(state.pending)
+        ..setPressedNoSignal(state.discardApproved);
+      _create
+        ..setDisabled(!state.canSubmit)
+        ..setText(state.pending
+            ? (opening ? 'Opening…' : 'Creating…')
+            : (opening ? 'Open' : 'Create'));
+      _cancel.setDisabled(state.pending);
+      _feedback.setText(state.pending
+          ? (opening
+              ? 'Opening Design… Local placements are preserved until loading succeeds.'
+              : 'Creating Design… Please wait. Closing this dialog cannot cancel a request already sent.')
+          : state.error ??
+              (state.requiresDiscard
+                  ? (opening
+                      ? 'Unsaved local placements will be replaced only after a successful load.'
+                      : 'Current placements are unsaved. Confirm clearing them only after the API creates the new Design.')
+                  : (opening
+                      ? 'Loads all supported Cloud Storage placements and existing configurations. No GCP operations.'
+                      : 'The new Design starts empty. Save Cloud Storage placements explicitly; no bucket settings are invented.')));
+      if (creating && !_wasOpen) _name.grabFocus();
+      if (!state.modalOpen && _wasOpen) _toolbar?.focusNew();
+      _wasOpen = creating;
+    } finally {
+      _projecting = false;
+    }
   }
 
   void resize(Vector2 viewport) {
-    _configuration.resize(viewport);
+    if (!_active || !_initialized) return;
+    _configuration?.resize(viewport);
     _browser.resize();
     final width = math.min(520.0, viewport.x - 32);
     const height = 300.0;
@@ -311,14 +468,41 @@ class DesignEditor3D {
     place(_create, width - 120, 250, 104, 36);
   }
 
-  void dispose() {
-    _disposed = true;
-    _configuration.detach();
+  /// Releases presentation ownership only. The root keeps the hidden sibling
+  /// for reuse; a transmitted request and shared recovery state remain untouched.
+  void detach() {
+    _generation++;
+    _configured = false;
+    _bound = false;
+    _releaseReady?.call();
+    _releaseReady = null;
+    _releaseToolbar?.call();
+    _releaseToolbar = null;
+    for (final disconnect in _disconnect) {
+      disconnect();
+    }
+    _disconnect.clear();
+    _configuration?.detach();
+    if (_initialized) _browser.detach();
+    if (_active && _initialized) _shade.setVisible(false);
+    _configuration = null;
     _configurationProjection = null;
     _configurationCapabilities = const ConfigurationCapabilities();
-    _browser.detach();
+    _toolbar = null;
+    _onModalChanged = null;
+    _cubit = null;
+    _wasOpen = false;
+    _projecting = false;
     final subscription = _subscription;
     _subscription = null;
     if (subscription != null) async.unawaited(subscription.cancel());
+  }
+
+  void dispose() => detach();
+
+  @override
+  void vExitTree() {
+    detach();
+    _active = false;
   }
 }
