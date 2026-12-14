@@ -18,6 +18,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.scenes = self.project / 'scenes/isometric_3d'
         self.scenes.mkdir(parents=True)
         for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
+                              ('resource_palette.tscn', 'resource_palette_3d.dart'),
                               ('design_browser.tscn', 'design_browser_3d.dart'),
                               ('design_controls.tscn', 'design_editor_3d.dart'),
                               ('resource_configuration_controls.tscn',
@@ -50,7 +51,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertEqual(first, {p: p.read_bytes() for p in first})
 
     def test_rejects_unexpected_dart_reference_before_import(self):
-        for location in ['unexpected.tscn', 'speed_dial.tscn',
+        for location in ['unexpected.tscn', 'speed_dial.tscn', 'resource_palette.tscn',
                          'design_controls.tscn',
                          'resource_configuration_controls.tscn']:
             with self.subTest(location=location):
@@ -91,6 +92,26 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertIn('theme = ExtResource("1_theme")', contents)
         self.assertIn('[node name="Shade" type="ColorRect" parent="."]\nvisible = false', contents)
         self.assertIn('[node name="DesignBrowser" parent="." instance=ExtResource("2_browser")]', contents)
+        self.assertEqual(source.read_bytes(), original)
+
+
+    def test_palette_exclusion_preserves_local_resources_and_node_order(self):
+        source = MODULE.parents[1].parent / 'scenes/isometric_3d/resource_palette.tscn'
+        original = source.read_bytes()
+        target = self.scenes / source.name
+        target.write_bytes(original)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertIn('theme = ExtResource("1_theme")', contents)
+        self.assertIn('resource_local_to_scene = true', contents)
+        self.assertIn('region = Rect2(256, 256, 256, 256)', contents)
+        self.assertIn('[node name="ResourcesOverlay" type="Control"]', contents)
+        self.assertIn('[node name="Scrim" type="ColorRect" parent="."]', contents)
+        self.assertIn('[node name="Place" type="Button" parent="Dialog/Content/Footer"]', contents)
+        self.assertLess(contents.index('[node name="Guidance"'), contents.index('[node name="Feedback"'))
+        for name in ['CloudStorage', 'ComputeEngine', 'CloudVpn', 'CloudLoadBalancing']:
+            self.assertIn(f'[node name="{name}" type="Button" parent="Dialog/Content/Scroll/Choices"]', contents)
         self.assertEqual(source.read_bytes(), original)
 
 

@@ -51,8 +51,52 @@ func _save_configuration():
 		push_error("Could not save configuration regression fixture")
 	return result == OK
 
+const PALETTE = "res://scenes/isometric_3d/resource_palette.tscn"
+
+func _check_palette(scene):
+	if not scene is Control or scene.get_script() == null or scene.get_script().resource_path != "res://src/lib/presentation/editor_3d/resource_palette_3d.dart" or scene.visible or scene.mouse_filter != Control.MOUSE_FILTER_STOP or scene.z_index != 10 or scene.theme.resource_path != "res://scenes/isometric_3d/workspace_dark.tres" or scene.anchor_right != 1.0 or scene.anchor_bottom != 1.0:
+		return false
+	if scene.get_child_count() != 2 or scene.get_child(0).name != "Scrim" or scene.get_child(1).name != "Dialog" or not scene.get_node("Dialog") is PanelContainer:
+		return false
+	var content = scene.get_node("Dialog/Content")
+	var names = []
+	for child in content.get_children():
+		names.append(str(child.name))
+	if names != ["Heading", "Description", "Scroll", "Guidance", "Feedback", "Footer"]:
+		return false
+	var group = scene.get_node("Dialog/Content/Scroll/Choices/CloudStorage").button_group
+	for name in ["CloudStorage", "ComputeEngine", "CloudVpn", "CloudLoadBalancing"]:
+		var button = scene.get_node("Dialog/Content/Scroll/Choices/" + name)
+		if not button is Button or button.custom_minimum_size.y != 64.0 or button.button_group != group or button.icon == null:
+			return false
+	return group != null and group.resource_local_to_scene and scene.get_node("Dialog/Content/Footer/Place") is Button
+
+func _save_palette():
+	var packed = ResourceLoader.load(PALETTE, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
+	var scene = packed.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+	# Godot deliberately shares local resources in editor edit-state instances.
+	# Prove runtime independence separately, before saving the editable instance.
+	var first = packed.instantiate()
+	var second = packed.instantiate()
+	var valid = _check_palette(scene) and _check_palette(first) and _check_palette(second) and first.get_node("Dialog/Content/Scroll/Choices/CloudStorage").button_group != second.get_node("Dialog/Content/Scroll/Choices/CloudStorage").button_group
+	first.free()
+	second.free()
+	if not valid:
+		push_error("Palette attachment, independent group, hierarchy or visuals lost after editor save")
+		scene.free()
+		return false
+	var saved = PackedScene.new()
+	var result = saved.pack(scene)
+	if result == OK:
+		result = ResourceSaver.save(saved, PALETTE)
+	scene.free()
+	return result == OK
+
 func _initialize():
 	for cycle in range(2):
+		if not _save_palette():
+			quit(1)
+			return
 		if not _save_design():
 			quit(1)
 			return
@@ -102,6 +146,12 @@ func _initialize():
 					scene.free()
 					quit(1)
 					return
+			var palette = scene.get_node_or_null(prefix + "ResourcesOverlay")
+			if palette == null or not _check_palette(palette) or palette.get_index() != palette.get_parent().get_child_count() - 1:
+				push_error("Palette original path/order or packed attachment lost")
+				scene.free()
+				quit(1)
+				return
 			var saved = PackedScene.new()
 			var result = saved.pack(scene)
 			if result == OK:
@@ -111,5 +161,5 @@ func _initialize():
 				push_error("Could not save workspace regression fixture: " + path)
 				quit(1)
 				return
-	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true configuration_attachment=true design_editor_attachment=true sibling_not_serialized=true")
+	print("BLACKSMITH_WORKSPACE_SCENE_SAVE_PASSED cycles=2 viewport=true camera=true dial_margins=true empty_defaults=true browser_attachment=true configuration_attachment=true design_editor_attachment=true sibling_not_serialized=true palette_attachment=true palette_independent_group=true palette_order=true")
 	quit()

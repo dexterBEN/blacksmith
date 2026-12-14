@@ -61,7 +61,8 @@ class Isometric3DGrid extends Node3D {
     installRuntimeShutdownHook(window);
     Workspace3D.attach(this);
     _resourceRoot = getNodeT<Node3D>('ResourceRoot')!;
-    _palette = ResourcePalette3D(this, (kind, target) async {
+    _palette = getNodeT<ResourcePalette3D>(Workspace3D.resourceOverlay)!;
+    _palette!.configure(onChosen: (kind, target) async {
       final bloc = _bloc;
       if (!_active ||
           !_hasActiveDesign ||
@@ -100,7 +101,11 @@ class Isometric3DGrid extends Node3D {
           }
         }
       }
-    }, onPlaced: () => _workspace?.dismissResources());
+    }, onPlaced: () {
+      if (_active) _workspace?.dismissResources();
+    }, onDismissRequested: () {
+      if (_active) _workspace?.dismissResources();
+    });
     // The camera is fixed: react to viewport changes instead of polling Godot
     // through Dart on every rendered frame. The connection is owned by this node.
     getViewport()!.sizeChanged.connect(this, _resizeWorkspace);
@@ -139,6 +144,7 @@ class Isometric3DGrid extends Node3D {
     // Workspace/toolbar must exist before the editor publishes its first state.
     // Palette, grid and shared dependencies have already been initialized above.
     _workspace = Workspace3D(this,
+        resources: _palette!,
         hasActiveDesign: () => _hasActiveDesign,
         onResourcesOpened: () => _palette?.open(),
         onResourcesClosed: () => _palette?.close(),
@@ -339,7 +345,7 @@ class Isometric3DGrid extends Node3D {
     _bloc = null;
     if (_ownsBloc && bloc != null) async.unawaited(bloc.close());
     _tiles.clear();
-    _palette?.close();
+    _palette?.detach();
     _palette = null;
     _workspace = null;
     _resourceRoot = null;

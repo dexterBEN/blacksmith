@@ -108,4 +108,55 @@ void main() {
     expect(draft.active, isFalse);
     expect(draft.chosen, isNull);
   });
+  for (final failure in [
+    const ResourcePickerFailure('Old typed failure'),
+    StateError('Old generic failure'),
+  ]) {
+    test('late $failure does not change a newer session', () async {
+      final done = Completer<void>();
+      final draft = ResourcePickerDraft()
+        ..open(target)
+        ..choose(ResourceKind.computeEngine);
+      final old = draft.confirm(eligible: true, place: (_, __) => done.future);
+      draft.close();
+      draft.open(const GridPos(1, 2));
+      draft.choose(ResourceKind.cloudVpn);
+      done.completeError(failure);
+      expect(await old, isFalse);
+      expect(draft.target, const GridPos(1, 2));
+      expect(draft.chosen, ResourceKind.cloudVpn);
+      expect(draft.error, isNull);
+      expect(draft.pending, isFalse);
+      expect(draft.active, isTrue);
+    });
+  }
+  test('close before success keeps the session inactive', () async {
+    final done = Completer<void>();
+    final draft = ResourcePickerDraft()
+      ..open(target)
+      ..choose(ResourceKind.computeEngine);
+    final old = draft.confirm(eligible: true, place: (_, __) => done.future);
+    draft.close();
+    done.complete();
+    expect(await old, isFalse);
+    expect(draft.active, isFalse);
+    expect(draft.pending, isFalse);
+    expect(draft.chosen, isNull);
+  });
+  test(
+      'already dispatched success after invalidation retains existing semantics',
+      () async {
+    final done = Completer<void>();
+    final draft = ResourcePickerDraft()
+      ..open(target)
+      ..choose(ResourceKind.computeEngine);
+    final old = draft.confirm(eligible: true, place: (_, __) => done.future);
+    draft.observe(const GridPos(1, 2));
+    expect(draft.invalidated, isTrue);
+    done.complete();
+    // Acknowledged in #103; changing this domain-independent draft contract is
+    // explicitly deferred, while the component guards separate UI sessions.
+    expect(await old, isTrue);
+    expect(draft.invalidated, isTrue);
+  });
 }

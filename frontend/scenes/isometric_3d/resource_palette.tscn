@@ -1,0 +1,202 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Theme" path="res://scenes/isometric_3d/workspace_dark.tres" id="1_theme"]
+[ext_resource type="Texture2D" path="res://assets/models/resource_cubes/icons/white/cloud_storage.svg" id="2_storage"]
+[ext_resource type="Texture2D" path="res://assets/models/resource_cubes/source/compute_engine/compute_engine_texture.png" id="3_compute"]
+[ext_resource type="Texture2D" path="res://assets/models/resource_cubes/icons/white/cloud_vpn.svg" id="4_vpn"]
+[ext_resource type="Texture2D" path="res://assets/models/resource_cubes/icons/white/load_balancer.svg" id="5_balancing"]
+
+[ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_row.tres" id="ResourceNormal"]
+
+[ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_row_selected.tres" id="ResourceSelected"]
+
+[ext_resource type="StyleBox" path="res://scenes/isometric_3d/modal_primary.tres" id="ResourcePrimary"]
+
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/resource_palette_3d.dart" id="PaletteScript"]
+
+[sub_resource type="AtlasTexture" id="ComputeIcon"]
+atlas = ExtResource("3_compute")
+region = Rect2(256, 256, 256, 256)
+
+[sub_resource type="ButtonGroup" id="ResourceGroup"]
+resource_local_to_scene = true
+
+[node name="ResourcesOverlay" type="Control"]
+visible = false
+theme = ExtResource("1_theme")
+script = ExtResource("PaletteScript")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 0
+z_index = 10
+
+[node name="Scrim" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 0
+color = Color(0.005, 0.012, 0.028, 0.68)
+
+[node name="Dialog" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_right = 520.0
+offset_bottom = 500.0
+mouse_filter = 0
+
+[node name="Content" type="VBoxContainer" parent="Dialog"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Heading" type="HBoxContainer" parent="Dialog/Content"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Title" type="Label" parent="Dialog/Content/Heading"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Resources"
+theme_override_font_sizes/font_size = 22
+mouse_filter = 2
+
+[node name="Close" type="Button" parent="Dialog/Content/Heading"]
+layout_mode = 2
+custom_minimum_size = Vector2(36, 36)
+text = "×"
+tooltip_text = "Close Resources"
+
+[node name="Description" type="Label" parent="Dialog/Content"]
+layout_mode = 2
+text = "Select a resource to place on the selected tile."
+mouse_filter = 2
+
+[node name="Scroll" type="ScrollContainer" parent="Dialog/Content"]
+follow_focus = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="Choices" type="VBoxContainer" parent="Dialog/Content/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Guidance" type="Label" parent="Dialog/Content"]
+layout_mode = 2
+text = "Select a tile first"
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="CloudStorage" type="Button" parent="Dialog/Content/Scroll/Choices"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+disabled = true
+text = "Cloud Storage"
+alignment = 0
+icon_alignment = 0
+tooltip_text = "Cloud Storage · Local placement"
+icon = ExtResource("2_storage")
+theme_override_constants/icon_max_width = 32
+theme_override_constants/h_separation = 16
+theme_override_font_sizes/font_size = 16
+toggle_mode = true
+button_group = SubResource("ResourceGroup")
+theme_override_styles/normal = ExtResource("ResourceNormal")
+theme_override_styles/pressed = ExtResource("ResourceSelected")
+theme_override_styles/hover_pressed = ExtResource("ResourceSelected")
+expand_icon = true
+
+[node name="ComputeEngine" type="Button" parent="Dialog/Content/Scroll/Choices"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+disabled = true
+text = "Compute Engine"
+alignment = 0
+icon_alignment = 0
+tooltip_text = "Compute Engine · Local placement"
+icon = SubResource("ComputeIcon")
+theme_override_constants/icon_max_width = 32
+theme_override_constants/h_separation = 16
+theme_override_font_sizes/font_size = 16
+toggle_mode = true
+button_group = SubResource("ResourceGroup")
+theme_override_styles/normal = ExtResource("ResourceNormal")
+theme_override_styles/pressed = ExtResource("ResourceSelected")
+theme_override_styles/hover_pressed = ExtResource("ResourceSelected")
+expand_icon = true
+
+[node name="CloudVpn" type="Button" parent="Dialog/Content/Scroll/Choices"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+disabled = true
+text = "Cloud VPN"
+alignment = 0
+icon_alignment = 0
+tooltip_text = "Cloud VPN · Local placement"
+icon = ExtResource("4_vpn")
+theme_override_constants/icon_max_width = 32
+theme_override_constants/h_separation = 16
+theme_override_font_sizes/font_size = 16
+toggle_mode = true
+button_group = SubResource("ResourceGroup")
+theme_override_styles/normal = ExtResource("ResourceNormal")
+theme_override_styles/pressed = ExtResource("ResourceSelected")
+theme_override_styles/hover_pressed = ExtResource("ResourceSelected")
+expand_icon = true
+
+[node name="CloudLoadBalancing" type="Button" parent="Dialog/Content/Scroll/Choices"]
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+disabled = true
+text = "Load Balancing"
+alignment = 0
+icon_alignment = 0
+tooltip_text = "Load Balancing · Local placement"
+icon = ExtResource("5_balancing")
+theme_override_constants/icon_max_width = 32
+theme_override_constants/h_separation = 16
+theme_override_font_sizes/font_size = 16
+toggle_mode = true
+button_group = SubResource("ResourceGroup")
+theme_override_styles/normal = ExtResource("ResourceNormal")
+theme_override_styles/pressed = ExtResource("ResourceSelected")
+theme_override_styles/hover_pressed = ExtResource("ResourceSelected")
+expand_icon = true
+
+
+[node name="Feedback" type="Label" parent="Dialog/Content"]
+custom_minimum_size = Vector2(0, 54)
+visible = false
+layout_mode = 2
+autowrap_mode = 3
+max_lines_visible = 3
+text_overrun_behavior = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.65, 0.5, 1)
+
+[node name="Footer" type="HBoxContainer" parent="Dialog/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Spacer" type="Control" parent="Dialog/Content/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="Cancel" type="Button" parent="Dialog/Content/Footer"]
+layout_mode = 2
+custom_minimum_size = Vector2(96, 40)
+text = "Cancel"
+
+[node name="Place" type="Button" parent="Dialog/Content/Footer"]
+layout_mode = 2
+custom_minimum_size = Vector2(152, 40)
+text = "Place Resource"
+disabled = true
+theme_override_styles/normal = ExtResource("ResourcePrimary")
+theme_override_styles/hover = ExtResource("ResourcePrimary")
+theme_override_styles/pressed = ExtResource("ResourcePrimary")
