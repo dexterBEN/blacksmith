@@ -1,8 +1,7 @@
 import 'package:godot_dart/godot_dart.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
-import '../../domain/models/resource_kind.dart';
 import 'design_toolbar.dart';
-import 'resource_visuals_3d.dart';
+import 'inspector_3d.dart';
 import 'resource_palette_3d.dart';
 import 'speed_dial.dart';
 import 'workspace_layout.dart';
@@ -26,10 +25,11 @@ class Workspace3D {
       onResources: () => _request(WorkspacePanel.library, true),
       onInspect: () => _request(WorkspacePanel.inspector, true),
     );
-    _button('$inspector/Content/Heading/Close')
-        .pressed
-        .connect(_scene, () => _request(WorkspacePanel.inspector, false));
-    _button('$details/Configure').pressed.connect(_scene, configureStorage);
+    _inspector = _scene.getNodeT<Inspector3D>(inspector)!;
+    _inspector.configure(
+      onCloseRequested: () => _request(WorkspacePanel.inspector, false),
+      onConfigureStorageRequested: configureStorage,
+    );
     _control(center).resized.connect(_scene, resize);
     resize();
   }
@@ -40,10 +40,15 @@ class Workspace3D {
   final void Function() _onResourcesOpened, _onResourcesClosed;
   final layout = WorkspaceLayout();
   late final SpeedDial _dial;
+  late final Inspector3D _inspector;
   late final WorkspaceDesignToolbar _designToolbar;
   DesignToolbarPort get designToolbar => _designToolbar;
 
-  void dispose() => _designToolbar.dispose();
+  void dispose() {
+    _inspector.detach();
+    _designToolbar.dispose();
+  }
+
   bool _blocked = false;
   bool _hadSelection = false;
   static const minimumWidth = WorkspaceLayout.minimumWindowWidth;
@@ -89,7 +94,6 @@ class Workspace3D {
       scene.getNodeT<SubViewportContainer>(canvas)!.getGlobalRect();
 
   Control _control(String path) => _scene.getNodeT<Control>(path)!;
-  Button _button(String path) => _scene.getNodeT<Button>(path)!;
 
   void _closePanels({bool focusMain = false}) {
     final resourcesWereOpen = isResourcesOpen;
@@ -123,7 +127,7 @@ class Workspace3D {
     if (panel == WorkspacePanel.library) {
       _resources.focusInitial();
     } else {
-      _button('$inspector/Content/Heading/Close').grabFocus();
+      _inspector.focusInitial();
     }
   }
 
@@ -133,10 +137,11 @@ class Workspace3D {
     final size = _control(center).getSize();
     final inspectorHeight =
         380.0.clamp(0.0, (size.y - 36.0).clamp(0.0, double.infinity));
-    _control(inspector)
-      ..setVisible(result.inspector)
-      ..setPosition(Vector2(x: 82, y: size.y - inspectorHeight - 18))
-      ..setSize(Vector2(x: layout.inspectorWidth, y: inspectorHeight));
+    _inspector.applyLayout(
+      visible: result.inspector,
+      position: Vector2(x: 82, y: size.y - inspectorHeight - 18),
+      size: Vector2(x: layout.inspectorWidth, y: inspectorHeight),
+    );
     _control(resourceOverlay).setVisible(result.library);
     _dial.setAvailable(_hasActiveDesign() && !_blocked && !result.library);
     _resources.resize(canvasRect(_scene));
@@ -147,10 +152,8 @@ class Workspace3D {
   bool blocksPointer(Vector2 point) =>
       _resources.blocksPointer(point) ||
       _dial.blocksPointer(point) ||
-      [
-        ...toolbarButtons,
-        inspector,
-      ].any((path) {
+      _inspector.blocksPointer(point) ||
+      toolbarButtons.any((path) {
         final control = _control(path);
         return control.isVisibleInTree() &&
             control.getGlobalRect().hasPoint(point);
@@ -194,51 +197,8 @@ class Workspace3D {
       _closePanels();
     }
     _dial.setAvailable(available && !blocked && !isResourcesOpen);
-    _button('$inspector/Content/Heading/Close').setDisabled(blocked);
+    _inspector.render(state, blocked: blocked, canConfigure: canConfigure);
     _hadSelection = state.selected != null;
-    final position = state.selected;
-    final resource = state.resources[position];
-    void label(String name, String text) {
-      final node = _scene.getNodeT<Label>('$details/$name')!;
-      node
-        ..setText(text)
-        ..setTooltipText(text);
-    }
-
-    label(
-        'Coordinates',
-        position == null
-            ? 'No tile selected'
-            : 'Row ${position.row} · Column ${position.col}');
-    label(
-        'Kind',
-        position == null
-            ? 'Select a tile'
-            : resource == null
-                ? 'Empty tile'
-                : resourceVisuals3D[resource.kind]!.label);
-    label(
-        'Placement',
-        resource == null
-            ? 'Open Resources to choose a resource.'
-            : resource.id == null
-                ? 'Local placement'
-                : resource.configuration == null
-                    ? 'Saved metadata · unconfigured'
-                    : 'Saved configuration · revision ${resource.revision}');
-    label('Identity', resource?.id == null ? '' : 'Resource: ${resource!.id}');
-    label(
-        'Deployment',
-        resource == null
-            ? ''
-            : resource.deployment?.describe(resource.revision) ??
-                (resource.kind == ResourceKind.cloudStorage
-                    ? 'No deployment recorded'
-                    : 'Local preview · deployment unavailable'));
-    final configure = _button('$details/Configure');
-    configure.setVisible(position != null &&
-        (resource == null || resource.kind == ResourceKind.cloudStorage));
-    configure.setDisabled(blocked || !canConfigure || position == null);
   }
 
   /// Inverse of the canvas-local mapping used by the input route. Useful also
