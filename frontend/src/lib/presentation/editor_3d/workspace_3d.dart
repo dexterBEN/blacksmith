@@ -3,17 +3,20 @@ import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/resource_kind.dart';
 import 'design_toolbar.dart';
 import 'resource_visuals_3d.dart';
+import 'resource_palette_3d.dart';
 import 'speed_dial.dart';
 import 'workspace_layout.dart';
 
 /// Native desktop workspace geometry. No editing/business state.
 class Workspace3D {
   Workspace3D(this._scene,
-      {required void Function() configureStorage,
+      {required ResourcePalette3D resources,
+      required void Function() configureStorage,
       required bool Function() hasActiveDesign,
       required void Function() onResourcesOpened,
       required void Function() onResourcesClosed})
-      : _hasActiveDesign = hasActiveDesign,
+      : _resources = resources,
+        _hasActiveDesign = hasActiveDesign,
         _onResourcesOpened = onResourcesOpened,
         _onResourcesClosed = onResourcesClosed {
     _designToolbar = WorkspaceDesignToolbar(_control(root));
@@ -23,23 +26,16 @@ class Workspace3D {
       onResources: () => _request(WorkspacePanel.library, true),
       onInspect: () => _request(WorkspacePanel.inspector, true),
     );
-    _button('$sidebar/Content/Heading/Close')
-        .pressed
-        .connect(_scene, () => _request(WorkspacePanel.library, false));
-    _button(resourceCancel).pressed.connect(_scene, () => dismissResources());
     _button('$inspector/Content/Heading/Close')
         .pressed
         .connect(_scene, () => _request(WorkspacePanel.inspector, false));
     _button('$details/Configure').pressed.connect(_scene, configureStorage);
     _control(center).resized.connect(_scene, resize);
-    // Wrapped text minima settle after container layout. Reapply the bounds
-    // when they change so a scene reload cannot leave the dialog at an old,
-    // temporarily clamped height larger than the window.
-    _control(sidebar).minimumSizeChanged.connect(_scene, resize);
     resize();
   }
 
   final Node _scene;
+  final ResourcePalette3D _resources;
   final bool Function() _hasActiveDesign;
   final void Function() _onResourcesOpened, _onResourcesClosed;
   final layout = WorkspaceLayout();
@@ -124,18 +120,11 @@ class Workspace3D {
       if (!_blocked && _hasActiveDesign()) _dial.focusToggle();
       return;
     }
-    var target = '$inspector/Content/Heading/Close';
     if (panel == WorkspacePanel.library) {
-      target = '$sidebar/Content/Heading/Close';
-      for (final entry in resourceVisuals3D.values) {
-        final path = '$catalog/${entry.buttonName}';
-        if (!_button(path).isDisabled()) {
-          target = path;
-          break;
-        }
-      }
+      _resources.focusInitial();
+    } else {
+      _button('$inspector/Content/Heading/Close').grabFocus();
     }
-    _button(target).grabFocus();
   }
 
   void resize() {
@@ -150,28 +139,16 @@ class Workspace3D {
       ..setSize(Vector2(x: layout.inspectorWidth, y: inspectorHeight));
     _control(resourceOverlay).setVisible(result.library);
     _dial.setAvailable(_hasActiveDesign() && !_blocked && !result.library);
-    final canvasBounds = canvasRect(_scene);
-    final width = 520.0
-        .clamp(0.0, (canvasBounds.size.x - 32).clamp(0.0, double.infinity));
-    final height = 500.0
-        .clamp(0.0, (canvasBounds.size.y - 32).clamp(0.0, double.infinity));
-    _control(sidebar)
-      ..setSize(Vector2(x: width, y: height))
-      ..setPosition(canvasBounds.position -
-          _control(root).getGlobalRect().position +
-          Vector2(
-              x: (canvasBounds.size.x - width) / 2,
-              y: (canvasBounds.size.y - height) / 2));
+    _resources.resize(canvasRect(_scene));
   }
 
   /// Full-screen transparent controls never block picking. Only live buttons
   /// and the visible popup rectangles consume canvas input.
   bool blocksPointer(Vector2 point) =>
-      isResourcesOpen ||
+      _resources.blocksPointer(point) ||
       _dial.blocksPointer(point) ||
       [
         ...toolbarButtons,
-        sidebar,
         inspector,
       ].any((path) {
         final control = _control(path);
@@ -180,46 +157,7 @@ class Workspace3D {
       });
 
   bool handleInput(InputEvent? event) {
-    if (isResourcesOpen) {
-      if (event is InputEventKey && event.isPressed() && !event.isEcho()) {
-        if (event.getKeycode() == Key.escape) {
-          if (!_button(resourceCancel).isDisabled()) dismissResources();
-          return true;
-        }
-        final paths = [
-          '$sidebar/Content/Heading/Close',
-          for (final item in resourceVisuals3D.values)
-            '$catalog/${item.buttonName}',
-          resourceCancel,
-          resourceConfirm
-        ];
-        final controls = paths
-            .map(_button)
-            .where((b) => !b.isDisabled() && b.isVisibleInTree())
-            .toList();
-        final focused = controls.indexWhere((b) => b.hasFocus());
-        if (event.getKeycode() == Key.tab) {
-          if (controls.isNotEmpty) {
-            final next =
-                (focused + (event.isShiftPressed() ? -1 : 1)) % controls.length;
-            controls[next].grabFocus();
-          }
-          return true;
-        }
-        if (focused < 0) {
-          if (controls.isNotEmpty) controls.first.grabFocus();
-          return true;
-        }
-      }
-      // Backdrop policy: keep the modal open and swallow all background input.
-      if (event is InputEventMouseButton) {
-        return !_control(sidebar).getGlobalRect().hasPoint(event.getPosition());
-      }
-      if (event is InputEventMouseMotion) {
-        return !_control(sidebar).getGlobalRect().hasPoint(event.getPosition());
-      }
-      return false;
-    }
+    if (isResourcesOpen) return _resources.handleInput(event);
     if (_blocked || !_hasActiveDesign()) return false;
     final panel = layout.resolve(_scene.getViewport()!.getVisibleRect().size.x);
     if (event is InputEventKey &&
@@ -256,9 +194,6 @@ class Workspace3D {
       _closePanels();
     }
     _dial.setAvailable(available && !blocked && !isResourcesOpen);
-    if (!isResourcesOpen) {
-      _button('$sidebar/Content/Heading/Close').setDisabled(blocked);
-    }
     _button('$inspector/Content/Heading/Close').setDisabled(blocked);
     _hadSelection = state.selected != null;
     final position = state.selected;
