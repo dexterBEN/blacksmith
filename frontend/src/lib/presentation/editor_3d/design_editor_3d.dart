@@ -79,6 +79,26 @@ class DesignEditor3D extends Control {
     _activate();
   }
 
+  /// Workspace can replace its native adapter without resetting this editor's
+  /// subscription, modal/configuration callbacks or already-dispatched work.
+  void setToolbar(DesignToolbarPort? toolbar) {
+    if (identical(_toolbar, toolbar)) return;
+    _releaseToolbar?.call();
+    _releaseToolbar = null;
+    _toolbar = toolbar;
+    if (_canRender) {
+      _bindToolbar();
+      if (toolbar != null) _renderCurrent();
+    }
+  }
+
+  void _bindToolbar() {
+    final generation = _generation;
+    _releaseToolbar = _toolbar?.bind((intent) {
+      if (_current(generation)) _toolbarIntent(intent);
+    });
+  }
+
   @override
   void vEnterTree() {
     if (Engine.singleton.isEditorHint()) return;
@@ -136,9 +156,7 @@ class DesignEditor3D extends Control {
     _bound = true;
     _bindSignals(generation);
     _bindChildren(generation);
-    _releaseToolbar = _toolbar?.bind((intent) {
-      if (_current(generation)) _toolbarIntent(intent);
-    });
+    _bindToolbar();
     final cubit = _cubit;
     if (cubit != null && !cubit.isClosed) {
       _subscription = cubit.stream.listen((_) {
