@@ -1,10 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Theme" path="res://scenes/isometric_3d/workspace_dark.tres" id="1_theme"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/speed_dial.tscn" id="6_dial"]
 
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/resource_palette.tscn" id="7_palette"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/inspector.tscn" id="8_inspector"]
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/workspace_3d.dart" id="9_workspace_script"]
 
 [sub_resource type="StyleBoxFlat" id="Toolbar"]
 content_margin_left = 16.0
@@ -22,6 +23,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 theme = ExtResource("1_theme")
+script = ExtResource("9_workspace_script")
 
 [node name="Background" type="ColorRect" parent="."]
 layout_mode = 1

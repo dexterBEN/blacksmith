@@ -26,6 +26,7 @@ def strip_dart_attachments(project):
     explicit fixture update instead of silently importing a Dart dependency.
     """
     attachments = {
+        'workspace_controls.tscn': 'workspace_3d.dart',
         'speed_dial.tscn': 'speed_dial.dart',
         'resource_palette.tscn': 'resource_palette_3d.dart',
         'inspector.tscn': 'inspector_3d.dart',
@@ -38,7 +39,7 @@ def strip_dart_attachments(project):
         lines = path.read_text().splitlines()
         resource = f'path="res://src/lib/presentation/editor_3d/{script}"'
         keys = {
-            re.search(r'id="([^"]+)"', line).group(1)
+            re.search(r'\sid="([^"]+)"', line).group(1)
             for line in lines
             if line.startswith('[ext_resource type="Script"') and resource in line
         }

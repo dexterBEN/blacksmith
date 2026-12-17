@@ -17,7 +17,8 @@ class NativePreviewAttachments(unittest.TestCase):
         self.project = Path(self.temporary.name)
         self.scenes = self.project / 'scenes/isometric_3d'
         self.scenes.mkdir(parents=True)
-        for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
+        for scene, script in [('workspace_controls.tscn', 'workspace_3d.dart'),
+                              ('speed_dial.tscn', 'speed_dial.dart'),
                               ('resource_palette.tscn', 'resource_palette_3d.dart'),
                               ('inspector.tscn', 'inspector_3d.dart'),
                               ('design_browser.tscn', 'design_browser_3d.dart'),
@@ -27,7 +28,7 @@ class NativePreviewAttachments(unittest.TestCase):
             (self.scenes / scene).write_text(
                 '[gd_scene load_steps=3 format=3]\n'
                 '[ext_resource type="Texture2D" path="res://icon.svg" id="1_icon"]\n'
-                '[ext_resource type="Script" '
+                '[ext_resource type="Script" uid="uid://fixture-script" '
                 f'path="res://src/lib/presentation/editor_3d/{script}" id="2_script"]\n'
                 '[node name="Component" type="Control"]\n'
                 'script = ExtResource("2_script")\n'
@@ -53,6 +54,7 @@ class NativePreviewAttachments(unittest.TestCase):
 
     def test_rejects_unexpected_dart_reference_before_import(self):
         for location in ['unexpected.tscn', 'speed_dial.tscn', 'resource_palette.tscn',
+                         'workspace_controls.tscn',
                          'inspector.tscn',
                          'design_controls.tscn',
                          'resource_configuration_controls.tscn']:
@@ -129,15 +131,45 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertIn('load_steps=2', contents)
         self.assertIn('[node name="Inspector" type="PanelContainer"]', contents)
         self.assertIn('theme = ExtResource("1_theme")', contents)
-        self.assertIn('visible = false\ncustom_minimum_size = Vector2(240, 0)', contents)
-        self.assertIn('mouse_filter = 0\nz_index = 2', contents)
+        root = contents.split('[node name="Inspector" type="PanelContainer"]', 1)[1].split('[node ', 1)[0]
+        properties = dict(line.split(' = ', 1) for line in root.splitlines() if ' = ' in line)
+        self.assertEqual(properties['visible'], 'false')
+        self.assertEqual(properties['custom_minimum_size'], 'Vector2(240, 0)')
+        # Godot omits properties at their native defaults when saving the scene.
+        self.assertEqual(properties.get('mouse_filter', '0'), '0')
+        self.assertEqual(properties['z_index'], '2')
         self.assertIn('horizontal_scroll_mode = 0', contents)
         self.assertIn('[node name="Close" type="Button" parent="Content/Heading"]', contents)
         for name in ['Coordinates', 'Kind', 'Placement', 'Identity', 'Deployment']:
             self.assertIn(f'[node name="{name}" type="Label" parent="Content/Scroll/Details"]', contents)
+            if name != 'Identity':
+                label = contents.split(f'[node name="{name}" type="Label" parent="Content/Scroll/Details"]', 1)[1].split('[node ', 1)[0]
+                self.assertIn('custom_minimum_size = Vector2(1, 0)', label)
         self.assertIn('[node name="Configure" type="Button" parent="Content/Scroll/Details"]', contents)
         self.assertIn('Close Inspector without deselecting the tile', contents)
         self.assertIn('Saving configuration does not deploy.', contents)
+        self.assertEqual(source.read_bytes(), original)
+
+
+    def test_workspace_exclusion_preserves_world_and_attached_children(self):
+        source = MODULE.parents[1].parent / 'scenes/isometric_3d/workspace_controls.tscn'
+        original = source.read_bytes()
+        target = self.scenes / source.name
+        target.write_bytes(original)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertNotIn('script =', contents)
+        self.assertIn('load_steps=6', contents)
+        self.assertIn('[node name="Workspace" type="Control"]', contents)
+        self.assertIn('theme = ExtResource("1_theme")', contents)
+        self.assertIn('mouse_filter = 2', contents)
+        self.assertIn('[node name="WorldViewport" type="SubViewport" parent="Body/Center/Canvas"]', contents)
+        self.assertIn('[node name="Camera3D" type="Camera3D" parent="Body/Center/Canvas/WorldViewport"]', contents)
+        for name, parent, resource in [('Inspector', 'Body/Center', '8_inspector'),
+                                       ('SpeedDial', 'Body/Center', '6_dial'),
+                                       ('ResourcesOverlay', '.', '7_palette')]:
+            self.assertIn(f'[node name="{name}" parent="{parent}" instance=ExtResource("{resource}")]', contents)
         self.assertEqual(source.read_bytes(), original)
 
 

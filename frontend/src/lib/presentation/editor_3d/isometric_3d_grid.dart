@@ -143,11 +143,14 @@ class Isometric3DGrid extends Node3D {
     }
     // Workspace/toolbar must exist before the editor publishes its first state.
     // Palette, grid and shared dependencies have already been initialized above.
-    _workspace = Workspace3D(this,
-        resources: _palette!,
+    _workspace = getNodeT<Workspace3D>(Workspace3D.root)!;
+    _workspace!.configure(
         hasActiveDesign: () => _hasActiveDesign,
         onResourcesOpened: () => _palette?.open(),
         onResourcesClosed: () => _palette?.close(),
+        onToolbarChanged: (toolbar) {
+          if (_active) _designEditor?.setToolbar(toolbar);
+        },
         configureStorage: () {
           if (_active && !_designBlocked && di.sl.isRegistered<DesignCubit>()) {
             di.sl<DesignCubit>().openResourceConfiguration();
