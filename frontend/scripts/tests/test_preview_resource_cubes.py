@@ -19,6 +19,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.scenes.mkdir(parents=True)
         for scene, script in [('speed_dial.tscn', 'speed_dial.dart'),
                               ('resource_palette.tscn', 'resource_palette_3d.dart'),
+                              ('inspector.tscn', 'inspector_3d.dart'),
                               ('design_browser.tscn', 'design_browser_3d.dart'),
                               ('design_controls.tscn', 'design_editor_3d.dart'),
                               ('resource_configuration_controls.tscn',
@@ -52,6 +53,7 @@ class NativePreviewAttachments(unittest.TestCase):
 
     def test_rejects_unexpected_dart_reference_before_import(self):
         for location in ['unexpected.tscn', 'speed_dial.tscn', 'resource_palette.tscn',
+                         'inspector.tscn',
                          'design_controls.tscn',
                          'resource_configuration_controls.tscn']:
             with self.subTest(location=location):
@@ -112,6 +114,30 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertLess(contents.index('[node name="Guidance"'), contents.index('[node name="Feedback"'))
         for name in ['CloudStorage', 'ComputeEngine', 'CloudVpn', 'CloudLoadBalancing']:
             self.assertIn(f'[node name="{name}" type="Button" parent="Dialog/Content/Scroll/Choices"]', contents)
+        self.assertEqual(source.read_bytes(), original)
+
+
+    def test_inspector_exclusion_preserves_theme_layout_and_controls(self):
+        source = MODULE.parents[1].parent / 'scenes/isometric_3d/inspector.tscn'
+        original = source.read_bytes()
+        target = self.scenes / source.name
+        target.write_bytes(original)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertNotIn('script =', contents)
+        self.assertIn('load_steps=2', contents)
+        self.assertIn('[node name="Inspector" type="PanelContainer"]', contents)
+        self.assertIn('theme = ExtResource("1_theme")', contents)
+        self.assertIn('visible = false\ncustom_minimum_size = Vector2(240, 0)', contents)
+        self.assertIn('mouse_filter = 0\nz_index = 2', contents)
+        self.assertIn('horizontal_scroll_mode = 0', contents)
+        self.assertIn('[node name="Close" type="Button" parent="Content/Heading"]', contents)
+        for name in ['Coordinates', 'Kind', 'Placement', 'Identity', 'Deployment']:
+            self.assertIn(f'[node name="{name}" type="Label" parent="Content/Scroll/Details"]', contents)
+        self.assertIn('[node name="Configure" type="Button" parent="Content/Scroll/Details"]', contents)
+        self.assertIn('Close Inspector without deselecting the tile', contents)
+        self.assertIn('Saving configuration does not deploy.', contents)
         self.assertEqual(source.read_bytes(), original)
 
 

@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Theme" path="res://scenes/isometric_3d/workspace_dark.tres" id="1_theme"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/speed_dial.tscn" id="6_dial"]
 
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/resource_palette.tscn" id="7_palette"]
+[ext_resource type="PackedScene" path="res://scenes/isometric_3d/inspector.tscn" id="8_inspector"]
 
 [sub_resource type="StyleBoxFlat" id="Toolbar"]
 content_margin_left = 16.0
@@ -162,81 +163,7 @@ theme_override_font_sizes/font_size = 12
 text_overrun_behavior = 3
 mouse_filter = 1
 
-[node name="Inspector" type="PanelContainer" parent="Body/Center"]
-visible = false
-custom_minimum_size = Vector2(240, 0)
-layout_mode = 0
-mouse_filter = 0
-z_index = 2
-
-[node name="Content" type="VBoxContainer" parent="Body/Center/Inspector"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 10
-
-[node name="Heading" type="HBoxContainer" parent="Body/Center/Inspector/Content"]
-layout_mode = 2
-mouse_filter = 2
-
-[node name="Title" type="Label" parent="Body/Center/Inspector/Content/Heading"]
-layout_mode = 2
-size_flags_horizontal = 3
-text = "Inspector"
-theme_override_font_sizes/font_size = 14
-mouse_filter = 2
-
-[node name="Close" type="Button" parent="Body/Center/Inspector/Content/Heading"]
-layout_mode = 2
-custom_minimum_size = Vector2(28, 28)
-text = "×"
-tooltip_text = "Close Inspector without deselecting the tile"
-
-[node name="Scroll" type="ScrollContainer" parent="Body/Center/Inspector/Content"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-
-[node name="Details" type="VBoxContainer" parent="Body/Center/Inspector/Content/Scroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-mouse_filter = 2
-theme_override_constants/separation = 12
-
-[node name="Coordinates" type="Label" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-text = "No tile selected"
-autowrap_mode = 3
-mouse_filter = 2
-
-[node name="Kind" type="Label" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-text = "Select a tile"
-theme_override_font_sizes/font_size = 18
-autowrap_mode = 3
-mouse_filter = 2
-
-[node name="Placement" type="Label" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-text = "Open the Resources to choose a resource."
-autowrap_mode = 3
-mouse_filter = 2
-
-[node name="Identity" type="Label" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-text_overrun_behavior = 3
-mouse_filter = 2
-
-[node name="Deployment" type="Label" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-autowrap_mode = 3
-mouse_filter = 2
-
-[node name="Configure" type="Button" parent="Body/Center/Inspector/Content/Scroll/Details"]
-layout_mode = 2
-custom_minimum_size = Vector2(0, 34)
-text = "Configure storage"
-disabled = true
-tooltip_text = "Open the existing Cloud Storage configuration dialog. Saving configuration does not deploy."
+[node name="Inspector" parent="Body/Center" instance=ExtResource("8_inspector")]
 
 [node name="SpeedDial" parent="Body/Center" instance=ExtResource("6_dial")]
 visible = false
