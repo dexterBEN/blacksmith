@@ -35,6 +35,16 @@ class NativePreviewAttachments(unittest.TestCase):
                 'visible = false\nanchor_right = 1.0\n'
                 '[node name="Icon" type="TextureRect" parent="."]\n'
                 'texture = ExtResource("1_icon")\n')
+        (self.project / 'scenes/resource_cubes_preview.tscn').write_text(
+            '[gd_scene load_steps=3 format=3]\n'
+            '[ext_resource type="Script" path="res://tools/resource_cubes_preview.gd" id="1_script"]\n'
+            '[ext_resource type="Script" uid="uid://grid-script" '
+            'path="res://src/lib/presentation/editor_3d/grid_renderer_3d.dart" id="9_grid_renderer"]\n'
+            '[node name="Preview" type="Node3D"]\n'
+            'script = ExtResource("1_script")\n'
+            '[node name="GridRoot" type="Node3D" parent="."]\n'
+            'visible = false\n'
+            'script = ExtResource("9_grid_renderer")\n')
 
     def test_strips_known_attachments_and_preserves_native_resources(self):
         preview.strip_dart_attachments(self.project)
@@ -48,7 +58,7 @@ class NativePreviewAttachments(unittest.TestCase):
 
     def test_repeated_strip_preserves_already_native_scenes(self):
         preview.strip_dart_attachments(self.project)
-        first = {p: p.read_bytes() for p in self.scenes.glob('*.tscn')}
+        first = {p: p.read_bytes() for p in (self.project / 'scenes').rglob('*.tscn')}
         preview.strip_dart_attachments(self.project)
         self.assertEqual(first, {p: p.read_bytes() for p in first})
 
@@ -57,7 +67,8 @@ class NativePreviewAttachments(unittest.TestCase):
                          'workspace_controls.tscn',
                          'inspector.tscn',
                          'design_controls.tscn',
-                         'resource_configuration_controls.tscn']:
+                         'resource_configuration_controls.tscn',
+                         '../resource_cubes_preview.tscn']:
             with self.subTest(location=location):
                 path = self.scenes / location
                 previous = path.read_text() if path.exists() else None
@@ -148,6 +159,39 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertIn('[node name="Configure" type="Button" parent="Content/Scroll/Details"]', contents)
         self.assertIn('Close Inspector without deselecting the tile', contents)
         self.assertIn('Saving configuration does not deploy.', contents)
+        self.assertEqual(source.read_bytes(), original)
+
+
+    def test_grid_exclusion_preserves_real_board_and_native_preview_script(self):
+        source = MODULE.parents[1].parent / 'main.tscn'
+        original = source.read_bytes()
+        scene = original.decode()
+        root_script = next(line for line in scene.splitlines()
+                           if line.startswith('[ext_resource type="Script"')
+                           and 'isometric_3d_grid.dart' in line)
+        scene = scene.replace(root_script,
+            '[ext_resource type="Script" path="res://tools/resource_cubes_preview.gd" id="1_script"]')
+        target = self.project / 'scenes/resource_cubes_preview.tscn'
+        target.write_text(scene)
+        preview.strip_dart_attachments(self.project)
+        contents = target.read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertNotIn('script = ExtResource("9_grid_renderer")', contents)
+        # Every remaining byte of scene composition is preserved, including the
+        # native fixture root, GridRoot/ResourceRoot siblings and their transforms.
+        expected = '\n'.join(line for line in scene.splitlines()
+                             if 'grid_renderer_3d.dart' not in line
+                             and line != 'script = ExtResource("9_grid_renderer")') + '\n'
+        expected = expected.replace('load_steps=9', 'load_steps=8', 1)
+        self.assertEqual(contents, expected)
+        self.assertIn('res://tools/resource_cubes_preview.gd', contents)
+        self.assertIn('script = ExtResource("1_script")', contents)
+        self.assertIn('[node name="GridRoot" type="Node3D" parent="."]\nvisible = false', contents)
+        self.assertIn('[node name="ResourceRoot" type="Node3D" parent="."]\nvisible = false', contents)
+        native_fixture = (MODULE.parents[1].parent / 'tools/resource_cubes_preview.gd').read_text()
+        self.assertIn('for row in range(6):', native_fixture)
+        self.assertIn('for col in range(6):', native_fixture)
+        self.assertIn('$GridRoot.add_child(tile)', native_fixture)
         self.assertEqual(source.read_bytes(), original)
 
 

@@ -11,6 +11,7 @@ import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/grid_position.dart';
 import '../../domain/models/resource_kind.dart';
 import 'grid_layout.dart';
+import 'grid_renderer_3d.dart';
 import 'resource_palette_3d.dart';
 import 'resource_picker_draft.dart';
 import 'resource_visuals_3d.dart';
@@ -36,7 +37,7 @@ class Isometric3DGrid extends Node3D {
       : super.withNonNullOwner(owner);
 
   static const layout = GridLayout3D();
-  final _tiles = <GridPos, MeshInstance3D>{};
+  GridRenderer3D? _gridRenderer;
   IsomapGridBloc? _bloc;
   async.StreamSubscription<IsomapGridState>? _stateSubscription;
   ResourcePalette3D? _palette;
@@ -47,8 +48,6 @@ class Isometric3DGrid extends Node3D {
   final _resources = <GridPos, ({ResourceKind kind, Node3D node})>{};
   final _resourceScenes = <ResourceKind, PackedScene>{};
   static const resourceScale = 0.68;
-  Material? _baseMaterial;
-  Material? _selectionMaterial;
   bool _active = false;
   bool _ownsBloc = false;
 
@@ -61,6 +60,8 @@ class Isometric3DGrid extends Node3D {
     installRuntimeShutdownHook(window);
     Workspace3D.attach(this);
     _resourceRoot = getNodeT<Node3D>('ResourceRoot')!;
+    _gridRenderer = getNodeT<GridRenderer3D>('GridRoot')!;
+    _gridRenderer!.configure(layout: layout);
     _palette = getNodeT<ResourcePalette3D>(Workspace3D.resourceOverlay)!;
     _palette!.configure(onChosen: (kind, target) async {
       final bloc = _bloc;
@@ -162,7 +163,7 @@ class Isometric3DGrid extends Node3D {
         configuration: configuration,
         onModalChanged: (open) {
           if (!_active) return;
-          if (getNodeT<Node3D>('GridRoot')!.isVisible() != _hasActiveDesign) {
+          if (_gridRenderer!.isVisible() != _hasActiveDesign) {
             _renderState(bloc.state, blocked: open);
           } else {
             _renderPalette(bloc.state, blocked: open);
@@ -176,7 +177,7 @@ class Isometric3DGrid extends Node3D {
     setProcessUnhandledInput(true);
     setProcessInput(true);
     GD.print(Variant(
-        '[Isometric3DGrid] ${_tiles.length} shared beveled tiles ready. '
+        '[Isometric3DGrid] ${_gridRenderer!.tileCount} shared beveled tiles ready. '
         'active_design=$_hasActiveDesign '
         'bloc=${_ownsBloc ? "local" : "shared"} resources=${_resources.length}'));
   }
@@ -241,17 +242,6 @@ class Isometric3DGrid extends Node3D {
     getViewport()!.setInputAsHandled();
   }
 
-  void _renderSelection(GridPos? selected) {
-    // This map caches Godot nodes, not selection state. The BLoC remains the
-    // only authority; one shared highlight resource is assigned to one tile.
-    for (final entry in _tiles.entries) {
-      entry.value.setMaterialOverride(
-        entry.key == selected ? _selectionMaterial : _baseMaterial,
-      );
-    }
-    GD.print(Variant('[Isometric3DGrid] Selected tile: ${selected ?? "none"}'));
-  }
-
   // Input permission belongs to shared state. Removing a presentation component
   // must not unblock the board while its request or modal state survives.
   bool get _designBlocked {
@@ -264,36 +254,13 @@ class Isometric3DGrid extends Node3D {
       di.sl.isRegistered<DesignCubit>() &&
       di.sl<DesignCubit>().state.active != null;
 
-  void _ensureTiles() {
-    if (_tiles.isNotEmpty) return;
-    final grid = getNodeT<Node3D>('GridRoot')!;
-    final scene = ResourceLoader.singleton
-        .load('res://scenes/isometric_3d/tile.tscn')! as PackedScene;
-    _selectionMaterial = ResourceLoader.singleton
-        .load('res://scenes/isometric_3d/selection_material.tres')! as Material;
-    for (var row = 0; row < layout.rows; row++) {
-      for (var col = 0; col < layout.cols; col++) {
-        final position = layout.worldPosition(GridPos(row, col));
-        final tile = scene.instantiate()! as MeshInstance3D;
-        tile
-          ..setName('Tile_${row}_$col')
-          ..setPosition(Vector3(x: position.x, y: position.y, z: position.z));
-        grid.addChild(tile);
-        _baseMaterial ??= tile.getMaterialOverride();
-        _tiles[GridPos(row, col)] = tile;
-      }
-    }
-  }
-
   void _renderState(IsomapGridState state, {bool? blocked}) {
     final available = _hasActiveDesign;
-    if (available) _ensureTiles();
-    getNodeT<Node3D>('GridRoot')!.setVisible(available);
+    _gridRenderer!.render(available: available, selected: state.selected);
     _resourceRoot!.setVisible(available);
     if (!available && state.selected != null) {
       _bloc?.add(const ClearTileSelection());
     }
-    _renderSelection(available ? state.selected : null);
     _renderPalette(state, blocked: blocked ?? _designBlocked);
     final root = _resourceRoot!;
     for (final position in _resources.keys.toList()) {
@@ -305,7 +272,8 @@ class Isometric3DGrid extends Node3D {
     }
     if (!available) return;
     for (final entry in state.tiles.entries) {
-      if (_resources.containsKey(entry.key) || !_tiles.containsKey(entry.key)) {
+      if (_resources.containsKey(entry.key) ||
+          !_gridRenderer!.hasTile(entry.key)) {
         continue;
       }
       final packed = _resourceScenes.putIfAbsent(
@@ -347,7 +315,7 @@ class Isometric3DGrid extends Node3D {
     final bloc = _bloc;
     _bloc = null;
     if (_ownsBloc && bloc != null) async.unawaited(bloc.close());
-    _tiles.clear();
+    _gridRenderer = null;
     _palette?.detach();
     _palette = null;
     _workspace = null;
@@ -355,8 +323,6 @@ class Isometric3DGrid extends Node3D {
     // Scene-owned controls/cubes are freed with the scene, not by the BLoC.
     _resources.clear();
     _resourceScenes.clear();
-    _baseMaterial = null;
-    _selectionMaterial = null;
   }
 
   void _resizeWorkspace() {

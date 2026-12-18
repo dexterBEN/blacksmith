@@ -25,7 +25,7 @@ def strip_dart_attachments(project):
     Keep the final scan fail-closed: a new/unexpected attachment requires an
     explicit fixture update instead of silently importing a Dart dependency.
     """
-    attachments = {
+    attachments = {f'scenes/isometric_3d/{scene}': script for scene, script in {
         'workspace_controls.tscn': 'workspace_3d.dart',
         'speed_dial.tscn': 'speed_dial.dart',
         'resource_palette.tscn': 'resource_palette_3d.dart',
@@ -33,9 +33,12 @@ def strip_dart_attachments(project):
         'design_browser.tscn': 'design_browser_3d.dart',
         'design_controls.tscn': 'design_editor_3d.dart',
         'resource_configuration_controls.tscn': 'resource_configuration_editor_3d.dart',
-    }
+    }.items()}
+    # main.tscn is copied under this name and its root script is replaced with
+    # GDScript. GridRoot retains its separate attachment until this exclusion.
+    attachments['scenes/resource_cubes_preview.tscn'] = 'grid_renderer_3d.dart'
     for scene, script in attachments.items():
-        path = project / 'scenes/isometric_3d' / scene
+        path = project / scene
         lines = path.read_text().splitlines()
         resource = f'path="res://src/lib/presentation/editor_3d/{script}"'
         keys = {
