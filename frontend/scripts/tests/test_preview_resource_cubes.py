@@ -36,15 +36,20 @@ class NativePreviewAttachments(unittest.TestCase):
                 '[node name="Icon" type="TextureRect" parent="."]\n'
                 'texture = ExtResource("1_icon")\n')
         (self.project / 'scenes/resource_cubes_preview.tscn').write_text(
-            '[gd_scene load_steps=3 format=3]\n'
+            '[gd_scene load_steps=4 format=3]\n'
             '[ext_resource type="Script" path="res://tools/resource_cubes_preview.gd" id="1_script"]\n'
             '[ext_resource type="Script" uid="uid://grid-script" '
             'path="res://src/lib/presentation/editor_3d/grid_renderer_3d.dart" id="9_grid_renderer"]\n'
+            '[ext_resource type="Script" uid="uid://resource-script" '
+            'path="res://src/lib/presentation/editor_3d/resource_renderer_3d.dart" id="10_resource_renderer"]\n'
             '[node name="Preview" type="Node3D"]\n'
             'script = ExtResource("1_script")\n'
             '[node name="GridRoot" type="Node3D" parent="."]\n'
             'visible = false\n'
-            'script = ExtResource("9_grid_renderer")\n')
+            'script = ExtResource("9_grid_renderer")\n'
+            '[node name="ResourceRoot" type="Node3D" parent="."]\n'
+            'visible = false\n'
+            'script = ExtResource("10_resource_renderer")\n')
 
     def test_strips_known_attachments_and_preserves_native_resources(self):
         preview.strip_dart_attachments(self.project)
@@ -55,6 +60,13 @@ class NativePreviewAttachments(unittest.TestCase):
             self.assertIn('load_steps=2', contents)
             self.assertIn('texture = ExtResource("1_icon")', contents)
             self.assertIn('visible = false\nanchor_right = 1.0', contents)
+        contents = (self.project / 'scenes/resource_cubes_preview.tscn').read_text()
+        self.assertNotIn('.dart', contents)
+        self.assertNotIn('script = ExtResource("9_grid_renderer")', contents)
+        self.assertNotIn('script = ExtResource("10_resource_renderer")', contents)
+        self.assertIn('load_steps=2', contents)
+        self.assertIn('res://tools/resource_cubes_preview.gd', contents)
+        self.assertIn('script = ExtResource("1_script")', contents)
 
     def test_repeated_strip_preserves_already_native_scenes(self):
         preview.strip_dart_attachments(self.project)
@@ -162,7 +174,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
 
 
-    def test_grid_exclusion_preserves_real_board_and_native_preview_script(self):
+    def test_renderer_exclusion_preserves_real_board_and_native_preview_script(self):
         source = MODULE.parents[1].parent / 'main.tscn'
         original = source.read_bytes()
         scene = original.decode()
@@ -177,12 +189,15 @@ class NativePreviewAttachments(unittest.TestCase):
         contents = target.read_text()
         self.assertNotIn('.dart', contents)
         self.assertNotIn('script = ExtResource("9_grid_renderer")', contents)
+        self.assertNotIn('script = ExtResource("10_resource_renderer")', contents)
         # Every remaining byte of scene composition is preserved, including the
         # native fixture root, GridRoot/ResourceRoot siblings and their transforms.
         expected = '\n'.join(line for line in scene.splitlines()
                              if 'grid_renderer_3d.dart' not in line
-                             and line != 'script = ExtResource("9_grid_renderer")') + '\n'
-        expected = expected.replace('load_steps=9', 'load_steps=8', 1)
+                             and 'resource_renderer_3d.dart' not in line
+                             and line not in ('script = ExtResource("9_grid_renderer")',
+                                              'script = ExtResource("10_resource_renderer")')) + '\n'
+        expected = expected.replace('load_steps=10', 'load_steps=8', 1)
         self.assertEqual(contents, expected)
         self.assertIn('res://tools/resource_cubes_preview.gd', contents)
         self.assertIn('script = ExtResource("1_script")', contents)
@@ -192,6 +207,7 @@ class NativePreviewAttachments(unittest.TestCase):
         self.assertIn('for row in range(6):', native_fixture)
         self.assertIn('for col in range(6):', native_fixture)
         self.assertIn('$GridRoot.add_child(tile)', native_fixture)
+        self.assertIn('models.add_child(model)', native_fixture)
         self.assertEqual(source.read_bytes(), original)
 
 
