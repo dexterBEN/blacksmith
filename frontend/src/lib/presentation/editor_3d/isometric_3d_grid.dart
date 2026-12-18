@@ -8,13 +8,12 @@ import '../../domain/bloc/design/design_cubit.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
-import '../../domain/models/grid_position.dart';
 import '../../domain/models/resource_kind.dart';
 import 'grid_layout.dart';
 import 'grid_renderer_3d.dart';
 import 'resource_palette_3d.dart';
 import 'resource_picker_draft.dart';
-import 'resource_visuals_3d.dart';
+import 'resource_renderer_3d.dart';
 import 'design_editor_3d.dart';
 import 'resource_configuration_editor_3d.dart';
 import 'workspace_3d.dart';
@@ -43,11 +42,8 @@ class Isometric3DGrid extends Node3D {
   ResourcePalette3D? _palette;
   DesignEditor3D? _designEditor;
   Workspace3D? _workspace;
-  Node3D? _resourceRoot;
-  // Render caches derived exclusively from BLoC state, not placement state.
-  final _resources = <GridPos, ({ResourceKind kind, Node3D node})>{};
-  final _resourceScenes = <ResourceKind, PackedScene>{};
-  static const resourceScale = 0.68;
+  ResourceRenderer3D? _resourceRenderer;
+  static const resourceScale = ResourceRenderer3D.resourceScale;
   bool _active = false;
   bool _ownsBloc = false;
 
@@ -59,9 +55,10 @@ class Isometric3DGrid extends Node3D {
         Vector2i.fromXY(Workspace3D.minimumWidth, Workspace3D.minimumHeight));
     installRuntimeShutdownHook(window);
     Workspace3D.attach(this);
-    _resourceRoot = getNodeT<Node3D>('ResourceRoot')!;
+    _resourceRenderer = getNodeT<ResourceRenderer3D>('ResourceRoot')!;
     _gridRenderer = getNodeT<GridRenderer3D>('GridRoot')!;
     _gridRenderer!.configure(layout: layout);
+    _resourceRenderer!.configure(layout: layout);
     _palette = getNodeT<ResourcePalette3D>(Workspace3D.resourceOverlay)!;
     _palette!.configure(onChosen: (kind, target) async {
       final bloc = _bloc;
@@ -179,7 +176,7 @@ class Isometric3DGrid extends Node3D {
     GD.print(Variant(
         '[Isometric3DGrid] ${_gridRenderer!.tileCount} shared beveled tiles ready. '
         'active_design=$_hasActiveDesign '
-        'bloc=${_ownsBloc ? "local" : "shared"} resources=${_resources.length}'));
+        'bloc=${_ownsBloc ? "local" : "shared"} resources=${_resourceRenderer!.resourceCount}'));
   }
 
   @override
@@ -257,40 +254,15 @@ class Isometric3DGrid extends Node3D {
   void _renderState(IsomapGridState state, {bool? blocked}) {
     final available = _hasActiveDesign;
     _gridRenderer!.render(available: available, selected: state.selected);
-    _resourceRoot!.setVisible(available);
+    _resourceRenderer!
+        .render(state.tiles, available: available, eligiblePositions: {
+      for (final position in state.tiles.keys)
+        if (_gridRenderer!.hasTile(position)) position
+    });
     if (!available && state.selected != null) {
       _bloc?.add(const ClearTileSelection());
     }
     _renderPalette(state, blocked: blocked ?? _designBlocked);
-    final root = _resourceRoot!;
-    for (final position in _resources.keys.toList()) {
-      if (state.tiles[position] != _resources[position]!.kind) {
-        final previous = _resources.remove(position)!;
-        root.removeChild(previous.node);
-        previous.node.queueFree();
-      }
-    }
-    if (!available) return;
-    for (final entry in state.tiles.entries) {
-      if (_resources.containsKey(entry.key) ||
-          !_gridRenderer!.hasTile(entry.key)) {
-        continue;
-      }
-      final packed = _resourceScenes.putIfAbsent(
-          entry.value,
-          () => ResourceLoader.singleton
-              .load(resourceVisuals3D[entry.value]!.scenePath)! as PackedScene);
-      final node = packed.instantiate()! as Node3D;
-      final position = layout.worldPosition(entry.key);
-      node
-        ..setName('Resource_${entry.key.row}_${entry.key.col}')
-        ..setPosition(Vector3(
-            x: position.x, y: GridLayout3D.tileHeight / 2, z: position.z))
-        ..setScale(
-            Vector3(x: resourceScale, y: resourceScale, z: resourceScale));
-      root.addChild(node);
-      _resources[entry.key] = (kind: entry.value, node: node);
-    }
   }
 
   void _renderPalette(IsomapGridState state, {required bool blocked}) {
@@ -319,10 +291,7 @@ class Isometric3DGrid extends Node3D {
     _palette?.detach();
     _palette = null;
     _workspace = null;
-    _resourceRoot = null;
-    // Scene-owned controls/cubes are freed with the scene, not by the BLoC.
-    _resources.clear();
-    _resourceScenes.clear();
+    _resourceRenderer = null;
   }
 
   void _resizeWorkspace() {
