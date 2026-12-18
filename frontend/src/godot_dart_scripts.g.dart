@@ -4,6 +4,7 @@ import 'package:godot_dart/godot_dart.dart';
 import 'lib/presentation/editor_3d/resource_palette_3d.dart';
 import 'lib/presentation/editor_3d/inspector_3d.dart';
 import 'lib/presentation/editor_3d/design_browser_3d.dart';
+import 'lib/presentation/editor_3d/grid_renderer_3d.dart';
 import 'lib/presentation/editor_3d/isometric_3d_grid.dart';
 import 'lib/presentation/editor_3d/workspace_3d.dart';
 import 'lib/presentation/editor_3d/speed_dial.dart';
@@ -24,6 +25,10 @@ void attachScriptResolver() {
       'res://src/lib/presentation/editor_3d/design_browser_3d.dart',
       DesignBrowser3D,
       DesignBrowser3D.sTypeInfo);
+  typeResolver.addScriptType(
+      'res://src/lib/presentation/editor_3d/grid_renderer_3d.dart',
+      GridRenderer3D,
+      GridRenderer3D.sTypeInfo);
   typeResolver.addScriptType(
       'res://src/lib/presentation/editor_3d/isometric_3d_grid.dart',
       Isometric3DGrid,
