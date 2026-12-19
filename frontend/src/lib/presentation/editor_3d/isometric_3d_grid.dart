@@ -9,6 +9,7 @@ import '../../domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/resource_kind.dart';
+import 'camera_zoom.dart';
 import 'grid_layout.dart';
 import 'grid_renderer_3d.dart';
 import 'resource_palette_3d.dart';
@@ -44,6 +45,7 @@ class Isometric3DGrid extends Node3D {
   Workspace3D? _workspace;
   ResourceRenderer3D? _resourceRenderer;
   static const resourceScale = ResourceRenderer3D.resourceScale;
+  final _cameraZoom = CameraZoom();
   bool _active = false;
   bool _ownsBloc = false;
 
@@ -104,7 +106,7 @@ class Isometric3DGrid extends Node3D {
     }, onDismissRequested: () {
       if (_active) _workspace?.dismissResources();
     });
-    // The camera is fixed: react to viewport changes instead of polling Godot
+    // The camera angle is fixed: react to viewport changes instead of polling Godot
     // through Dart on every rendered frame. The connection is owned by this node.
     getViewport()!.sizeChanged.connect(this, _resizeWorkspace);
     Workspace3D.viewport(this).sizeChanged.connect(this, _fitCamera);
@@ -205,13 +207,28 @@ class Isometric3DGrid extends Node3D {
         bloc == null ||
         bloc.isClosed ||
         event is! InputEventMouseButton ||
-        event.getButtonIndex() != MouseButton.left ||
         !event.isPressed()) {
       return;
     }
+    final button = event.getButtonIndex();
+    final wheel =
+        button == MouseButton.wheelUp || button == MouseButton.wheelDown;
+    if (!wheel && button != MouseButton.left) return;
     final rect = Workspace3D.canvasRect(this);
     if (!rect.hasPoint(event.getPosition()) ||
         (_workspace?.blocksPointer(event.getPosition()) ?? false)) {
+      return;
+    }
+    if (wheel) {
+      if (event.isCanceled()) return;
+      if (_cameraZoom.applyWheel(
+          zoomIn: button == MouseButton.wheelUp,
+          wheelFactor: event.getFactor())) {
+        _fitCamera();
+      }
+      // GUI scrolling runs before unhandled input. Keep the explicit panel
+      // bounds guard above as scroll events may propagate beyond a Control.
+      getViewport()!.setInputAsHandled();
       return;
     }
     final viewportSize = Workspace3D.viewport(this).getVisibleRect().size;
@@ -303,7 +320,9 @@ class Isometric3DGrid extends Node3D {
 
   void _fitCamera() {
     final size = Workspace3D.viewport(this).getVisibleRect().size;
-    if (size.x <= 24 || size.y <= 24) return;
+    if (!size.x.isFinite || !size.y.isFinite || size.x <= 24 || size.y <= 24) {
+      return;
+    }
     // Fixed 45° yaw and 35.264° elevation. Reserve the maximum cube height
     // even when empty: placement must never zoom/pan the board. The conservative
     // envelope includes the board underside and a cube on any perimeter tile.
@@ -316,11 +335,13 @@ class Isometric3DGrid extends Node3D {
             projectedWidth / (size.x - 24), projectedHeight / (size.y - 24)) *
         1.04;
     final projectedCenter = (top + bottom) / 2 * math.sqrt(2 / 3);
+    final cameraSize = _cameraZoom.cameraSize(unitsPerPixel * size.y);
+    if (cameraSize == null) return;
     final camera = Workspace3D.camera(this);
     // Fit the full-window render viewport; UI overlays reserve no camera space.
     // Selection input maps the main viewport point to this canvas before picking.
     camera
-      ..setOrthogonal(unitsPerPixel * size.y, 0.1, 50)
+      ..setOrthogonal(cameraSize, 0.1, 50)
       ..setVOffset(projectedCenter);
   }
 }
