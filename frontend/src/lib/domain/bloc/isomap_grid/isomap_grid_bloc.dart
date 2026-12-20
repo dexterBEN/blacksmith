@@ -1,9 +1,34 @@
 import 'package:bloc/bloc.dart';
 import '../../models/resource_kind.dart';
+import '../../models/resource_deletion.dart';
 import 'isomap_grid_event.dart';
 import 'isomap_grid_state.dart';
 
 class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
+  Future<void> Function(ResourceDeletionTarget, ResourceDeletionAction)?
+      _delete;
+  bool Function()? _deletionPending;
+  bool Function(ResourceDeletionTarget)? _deletionCurrent;
+
+  /// DesignCubit remains the persistence owner; this BLoC receives user intents.
+  void Function() bindDeletion(
+      {required Future<void> Function(
+              ResourceDeletionTarget, ResourceDeletionAction)
+          request,
+      required bool Function() pending,
+      required bool Function(ResourceDeletionTarget) current}) {
+    _delete = request;
+    _deletionPending = pending;
+    _deletionCurrent = current;
+    return () {
+      if (identical(_delete, request)) {
+        _delete = null;
+        _deletionPending = null;
+        _deletionCurrent = null;
+      }
+    };
+  }
+
   IsomapGridBloc({
     int rows = IsomapGridState.defaultRows,
     int cols = IsomapGridState.defaultCols,
@@ -11,7 +36,8 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
     on<RestoreDesignResources>((event, emit) {
       var accepted = false;
       try {
-        if (event.resources.keys.every(state.contains)) {
+        if (!(_deletionPending?.call() ?? false) &&
+            event.resources.keys.every(state.contains)) {
           emit(
               state.copyWith(resources: event.resources, clearSelection: true));
           accepted = true;
@@ -23,7 +49,8 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
     });
     on<ConfirmResourceSaved>((event, emit) {
       final current = state.resources[event.position];
-      final accepted = current != null &&
+      final accepted = !(_deletionPending?.call() ?? false) &&
+          current != null &&
           current.localKey == event.sent.localKey &&
           current.kind == event.sent.kind;
       if (accepted) {
@@ -35,6 +62,7 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
       event.applied.complete(accepted);
     });
     on<ChangeResourceConfiguration>((event, emit) {
+      if (_deletionPending?.call() ?? false) return;
       final current = state.resources[event.position];
       if (current == null || current.kind != ResourceKind.cloudStorage) return;
       emit(state.copyWith(resources: {
@@ -45,7 +73,8 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
     on<ApplyConfiguredResource>((event, emit) {
       var accepted = false;
       try {
-        if (state.contains(event.position) &&
+        if (!(_deletionPending?.call() ?? false) &&
+            state.contains(event.position) &&
             state.resources[event.position] == event.original) {
           emit(state.copyWith(resources: {
             ...state.resources,
@@ -60,8 +89,28 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
         (event, emit) => emit(state.copyWith(clearSelection: true)));
     on<TileClicked>(_onTileClicked);
     on<PlaceResource>(_onPlaceResource);
-    on<ResetGridForNewDesign>((event, emit) =>
-        emit(IsomapGridState.initial(rows: state.rows, cols: state.cols)));
+    on<ResetGridForNewDesign>((event, emit) {
+      if (!(_deletionPending?.call() ?? false)) {
+        emit(IsomapGridState.initial(rows: state.rows, cols: state.cols));
+      }
+    });
+    on<ResourceDeletionRequested>((event, emit) async {
+      try {
+        await _delete?.call(event.target, event.action);
+      } finally {
+        event.completed.complete();
+      }
+    });
+    on<ApplyResourceDeletion>((event, emit) {
+      final target = event.target;
+      final accepted = (_deletionCurrent?.call(target) ?? false) &&
+          state.resources[target.position] == target.resource;
+      if (accepted) {
+        final resources = {...state.resources}..remove(target.position);
+        emit(state.copyWith(resources: resources));
+      }
+      event.applied.complete(accepted);
+    });
   }
 
   /// Preserves the existing visual-only diagnostic fallback without giving
@@ -84,6 +133,7 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
     PlaceResource event,
     Emitter<IsomapGridState> emit,
   ) {
+    if (_deletionPending?.call() ?? false) return;
     final selected = state.selected;
     if (selected == null) return;
     final previous = state.resources[selected];

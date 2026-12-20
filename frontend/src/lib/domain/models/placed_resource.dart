@@ -1,4 +1,5 @@
 import 'storage_deployment.dart';
+import 'storage_deletion.dart';
 import 'dart:math';
 import 'package:equatable/equatable.dart';
 import 'persisted_resource.dart';
@@ -19,7 +20,8 @@ class PlacedResource extends Equatable {
       this.etag,
       this.configuration,
       this.configurationState = 'absent',
-      this.deployment});
+      this.deployment,
+      this.deletion});
   factory PlacedResource.local(ResourceKind kind) =>
       PlacedResource(localKey: newResourceId(), kind: kind);
   factory PlacedResource.fromPersisted(PersistedResource record,
@@ -36,7 +38,8 @@ class PlacedResource extends Equatable {
           etag: record.etag,
           configuration: record.configuration,
           configurationState: record.configurationState,
-          deployment: record.deployment);
+          deployment: record.deployment,
+          deletion: record.deletion);
   final String localKey;
   final ResourceKind kind;
   final String? id, designId, catalogId, etag;
@@ -44,6 +47,7 @@ class PlacedResource extends Equatable {
   final int? revision;
   final ResourceConfiguration? configuration;
   final StorageDeployment? deployment;
+  final StorageDeletion? deletion;
 
   PlacedResource withConfiguration(ResourceConfiguration value) =>
       configuration == value
@@ -60,7 +64,8 @@ class PlacedResource extends Equatable {
               etag: etag,
               configuration: value,
               configurationState: 'draft',
-              deployment: deployment);
+              deployment: deployment,
+              deletion: deletion);
 
   bool sameSavedContent(PlacedResource other) =>
       localKey == other.localKey &&
@@ -94,7 +99,8 @@ class PlacedResource extends Equatable {
         etag: record.etag,
         configuration: configuration,
         configurationState: configurationState,
-        deployment: record.deployment);
+        deployment: record.deployment,
+        deletion: record.deletion);
   }
 
   @override
@@ -110,7 +116,8 @@ class PlacedResource extends Equatable {
         etag,
         configuration,
         configurationState,
-        deployment
+        deployment,
+        deletion
       ];
 }
 

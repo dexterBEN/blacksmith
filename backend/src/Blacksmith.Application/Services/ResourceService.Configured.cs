@@ -12,13 +12,22 @@ public sealed partial class ResourceService
     public async Task<ResourceAggregateResponse?> GetAggregateAsync(Guid id, CancellationToken ct)
     {
         var resource = await repository.GetAggregateAsync(id, ct);
-        return resource is null ? null : Aggregate(resource);
+        return resource is null ? null : await WithDeletionAsync(Aggregate(resource), ct);
     }
 
     public async Task<IReadOnlyList<ResourceAggregateResponse>> ListAggregatesAsync(Guid designId, CancellationToken ct)
     {
         if (!await designs.ExistsAsync(designId, ct)) throw new DesignNotFoundException(designId);
-        return (await repository.ListAggregatesAsync(designId, ct)).Select(Aggregate).ToArray();
+        var results = new List<ResourceAggregateResponse>();
+        foreach (var resource in await repository.ListAggregatesAsync(designId, ct))
+            results.Add(await WithDeletionAsync(Aggregate(resource), ct));
+        return results;
+    }
+
+    private async Task<ResourceAggregateResponse> WithDeletionAsync(ResourceAggregateResponse resource, CancellationToken ct)
+    {
+        var deletion = deletionStore is null ? null : await deletionStore.FindDeletionAsync(resource.Id, ct);
+        return resource with { Deletion = deletion is null ? null : StorageDeletionResponse.From(deletion) };
     }
 
     public async Task<ConfiguredResourceResult> WriteConfiguredAsync(Guid designId, Guid id, JsonElement request,

@@ -265,6 +265,35 @@ public sealed class ResourceServiceTests
         Assert.Equal(0, repository.Saves);
     }
 
+    [Fact]
+    public async Task Scoped_delete_validates_design_and_revision_before_removing_the_aggregate()
+    {
+        var repository = new MemoryResourceRepository();
+        var entity = new ResourceEntity { Id = Guid.NewGuid(), DesignId = Guid.NewGuid(), Revision = 3 };
+        repository.Resources.Add(entity);
+        var service = new ResourceService(repository, new MemoryDesignRepository(), new MemoryResourceTypeRepository());
+        await Assert.ThrowsAsync<ResourceConflictException>(() => service.DeleteScopedAsync(Guid.NewGuid(), entity.Id, 3, default));
+        await Assert.ThrowsAsync<ResourceConflictException>(() => service.DeleteScopedAsync(entity.DesignId, entity.Id, 2, default));
+        Assert.Single(repository.Resources);
+        Assert.Equal(0, repository.Saves);
+        Assert.True(await service.DeleteScopedAsync(entity.DesignId, entity.Id, 3, default));
+        Assert.Empty(repository.Resources);
+        Assert.Equal(1, repository.Saves);
+    }
+
+    [Fact]
+    public async Task Scoped_delete_does_not_bypass_any_deployment_history()
+    {
+        var repository = new MemoryResourceRepository();
+        var entity = new ResourceEntity { Id = Guid.NewGuid(), DesignId = Guid.NewGuid() };
+        entity.Deployments.Add(new StorageDeployment { ResourceId = entity.Id, Status = "failed" });
+        repository.Resources.Add(entity);
+        var service = new ResourceService(repository, new MemoryDesignRepository(), new MemoryResourceTypeRepository());
+        await Assert.ThrowsAsync<ResourceConflictException>(() => service.DeleteScopedAsync(entity.DesignId, entity.Id, 1, default));
+        Assert.Single(repository.Resources);
+        Assert.Equal(0, repository.Saves);
+    }
+
     private sealed class MemoryResourceRepository : IResourceRepository
     {
         public List<ResourceEntity> Resources { get; } = [];

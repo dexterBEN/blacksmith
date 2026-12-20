@@ -14,4 +14,5 @@ public interface IResourceService
     Task<ResourceResponse?> GetByIdAsync(Guid id, CancellationToken ct);
     Task<ResourceResponse?> UpdateAsync(Guid id, UpdateResourceRequest request, CancellationToken ct);
     Task<bool> DeleteAsync(Guid id, CancellationToken ct);
+    Task<bool> DeleteScopedAsync(Guid designId, Guid id, long revision, CancellationToken ct);
 }

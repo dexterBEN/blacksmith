@@ -230,9 +230,33 @@ This confirms the observed state, not which client created it; concurrent identi
 creates cannot be causally distinguished. Cross-process recovery of an unacknowledged
 legacy create is not guaranteed. Conditional configured creates instead retain their
 original client UUID. Other resource kinds remain local; persisted kind replacement
-and deletion synchronization are blocked rather than silently treated as saved.
+and unacknowledged deletion synchronization are blocked rather than silently treated as saved.
 No GCP provisioning occurs. The backend's existing configuration/occupancy migrations
 must be applied deliberately to the target database before using this workflow.
+
+## Explicit resource removal from Inspector
+
+The existing Inspector offers a red contextual removal action and a native
+confirmation with Cancel focused by default. It captures the exact Design, tile,
+resource and revision; stale confirmations are rejected. Only confirmed requests
+enter `IsomapGridBloc` as `ResourceDeletionRequested`; `DesignCubit` coordinates
+persistence through `ResourceRepository` and acknowledges removal to the grid.
+
+Unpublished placements are removed locally without HTTP. Persisted undeployed
+Cloud Storage records use scoped conditional DELETE. Managed deployed buckets use
+the existing backend empty-bucket deletion lifecycle immediately after explicit
+confirmation, with a separate deletion consent header. The dialog shows the frozen
+deployment target even when current saved configuration differs. Objects are never
+purged. Unverified/unresolved deployments must be resolved before deletion.
+
+While pending, placements remain visible and conflicting actions are blocked.
+Failures retain the placement. `Check deletion` reads/reconciles the original
+operation without another bucket DELETE; confirmed retryable failures require a
+fresh destructive confirmation. Canonical reads restore deletion receipts after
+reopening. Only verified success updates both grid and confirmed-save baseline;
+the renderers do not issue commands. Header Save and Save & Deploy never infer
+deletion from missing cubes. The backend's existing local policy and approved-project
+restrictions apply; failed cloud deletion still freezes resource writes until resolved.
 
 The existing test backend launcher creates a dedicated database from the existing
 migrations and sets an unusable GCP credential path for its API process. With that

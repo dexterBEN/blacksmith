@@ -7,7 +7,8 @@ using Blacksmith.Application.Validation;
 namespace Blacksmith.Application.Services;
 
 public sealed partial class ResourceService(
-    IResourceRepository repository, IDesignRepository designs, IResourceTypeRepository resourceTypes) : IResourceService
+    IResourceRepository repository, IDesignRepository designs, IResourceTypeRepository resourceTypes,
+    IStorageDeletionStore? deletionStore = null) : IResourceService
 {
     public async Task<ResourceResponse> CreateAsync(CreateResourceRequest request, CancellationToken ct)
     {
@@ -84,9 +85,19 @@ public sealed partial class ResourceService(
     }
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct)
+        => await DeleteCoreAsync(id, null, null, ct);
+
+    public Task<bool> DeleteScopedAsync(Guid designId, Guid id, long revision, CancellationToken ct)
+        => DeleteCoreAsync(id, designId, revision, ct);
+
+    private async Task<bool> DeleteCoreAsync(Guid id, Guid? designId, long? revision, CancellationToken ct)
     {
         var resource = await repository.GetForUpdateAsync(id, ct);
         if (resource is null) return false;
+        if (designId is not null && resource.DesignId != designId)
+            throw new ResourceConflictException("resource_not_found", "Resource not found in this Design.", 404);
+        if (revision is not null && resource.Revision != revision)
+            throw new ResourceConflictException("revision_conflict", "Read the current Resource before deletion.", 412);
 
         if ((await repository.GetAggregateAsync(id, ct))?.Deployments.Count > 0)
             throw new ResourceConflictException("deployment_history_exists", "Deployment records must be retained. Resource deletion with a deployment history is outside this increment.");

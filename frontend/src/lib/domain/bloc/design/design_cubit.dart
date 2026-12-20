@@ -11,9 +11,12 @@ import '../../models/persisted_resource.dart';
 import '../../models/resource_kind.dart';
 import '../../models/placed_resource.dart';
 import '../../models/resource_configuration_draft.dart';
+import '../../models/resource_deletion.dart';
 import '../isomap_grid/isomap_grid_bloc.dart';
 import '../isomap_grid/isomap_grid_event.dart';
 import '../isomap_grid/isomap_grid_state.dart';
+
+part 'design_cubit.deletion.dart';
 
 enum DesignStatus { editing, submitting, failure, saving, loading }
 
@@ -35,6 +38,7 @@ class DesignState extends Equatable {
       this.canSave = false,
       this.saved = false,
       this.saveUncertain = false,
+      this.deletion = const ResourceDeletionState(),
       this.persistenceMessage = 'Local placements only'});
   final Design? active;
   final ResourceConfigurationDraft? configurationDraft;
@@ -48,11 +52,13 @@ class DesignState extends Equatable {
   final String openId;
   final DesignBrowserState browser;
   final bool canSave, saved, saveUncertain;
+  final ResourceDeletionState deletion;
   final String persistenceMessage;
   bool get pending =>
       status == DesignStatus.submitting ||
       status == DesignStatus.saving ||
-      status == DesignStatus.loading;
+      status == DesignStatus.loading ||
+      deletion.pending;
   bool get canSubmit =>
       dialogOpen &&
       !pending &&
@@ -81,6 +87,7 @@ class DesignState extends Equatable {
           bool? canSave,
           bool? saved,
           bool? saveUncertain,
+          ResourceDeletionState? deletion,
           String? persistenceMessage}) =>
       DesignState(
           active: active ?? this.active,
@@ -99,6 +106,7 @@ class DesignState extends Equatable {
           canSave: canSave ?? this.canSave,
           saved: saved ?? this.saved,
           saveUncertain: saveUncertain ?? this.saveUncertain,
+          deletion: deletion ?? this.deletion,
           persistenceMessage: persistenceMessage ?? this.persistenceMessage);
   @override
   List<Object?> get props => [
@@ -116,6 +124,7 @@ class DesignState extends Equatable {
         canSave,
         saved,
         saveUncertain,
+        deletion,
         persistenceMessage
       ];
 }
@@ -127,6 +136,10 @@ class DesignCubit extends Cubit<DesignState> {
       : _resources = resources,
         super(const DesignState()) {
     _observed = _grid.state.resources;
+    _releaseDeletion = _grid.bindDeletion(
+        request: _deleteResource,
+        current: _matchesDeletion,
+        pending: () => !isClosed && state.deletion.pending);
     _subscription = _grid.stream.listen((grid) {
       if (!_equal.equals(_observed, grid.resources)) {
         _observed = grid.resources;
@@ -134,8 +147,15 @@ class DesignCubit extends Cubit<DesignState> {
       }
     });
   }
+  void _emitDeletion(ResourceDeletionState operation) => emit(state.copyWith(
+      deletion: operation,
+      canSave: false,
+      persistenceMessage: operation.message));
+
   final DesignRepository _repository;
   final ResourceRepository? _resources;
+  late final void Function() _releaseDeletion;
+  final _deletions = <String, ResourceDeletionState>{};
   int _listGeneration = 0;
   final IsomapGridBloc _grid;
   late final StreamSubscription<IsomapGridState> _subscription;
@@ -160,6 +180,8 @@ class DesignCubit extends Cubit<DesignState> {
 
   void _feedback() {
     if (isClosed) return;
+    final deletion =
+        _deletions[state.active?.id] ?? const ResourceDeletionState();
     final uncertain = state.active != null &&
         (_attempts[state.active!.id.toLowerCase()]?.isNotEmpty ?? false);
     final saved = state.active != null &&
@@ -171,30 +193,38 @@ class DesignCubit extends Cubit<DesignState> {
     final unconfigured = _grid.state.resources.values
         .where((r) => r.configuration == null)
         .length;
-    final message = _saveProblem != null
-        ? '${_saveProblem!}${uncertain ? " Outcome unknown; Check Save is read only." : ""}'
-        : state.active == null
-            ? 'Create or open a Design to save.'
-            : uncertain
-                ? 'Save outcome unknown. Check Save reads the backend without another write.'
-                : saved
-                    ? (count == 0
-                        ? 'Empty Design · No resource saved'
-                        : 'Saved placements: $count · Unconfigured: $unconfigured · ${_deploymentSummary()}')
-                    : _unsupportedRemoval
-                        ? 'Unsaved · Removing or replacing persisted resources is not supported. Open to restore them.'
-                        : !_supported
-                            ? 'Unsaved · Only Cloud Storage persistence is supported; other kinds remain local.'
-                            : count == 0
-                                ? 'No placement to save.'
-                                : 'Unsaved · Save Cloud Storage placements explicitly. Configuration is not invented.';
+    final message = deletion.status != ResourceDeletionStatus.idle &&
+            deletion.status != ResourceDeletionStatus.succeeded
+        ? deletion.message
+        : _saveProblem != null
+            ? '${_saveProblem!}${uncertain ? " Outcome unknown; Check Save is read only." : ""}'
+            : state.active == null
+                ? 'Create or open a Design to save.'
+                : uncertain
+                    ? 'Save outcome unknown. Check Save reads the backend without another write.'
+                    : saved
+                        ? (count == 0
+                            ? 'Empty Design · No resource saved'
+                            : 'Saved placements: $count · Unconfigured: $unconfigured · ${_deploymentSummary()}')
+                        : _unsupportedRemoval
+                            ? 'Unsaved · Removing or replacing persisted resources is not supported. Open to restore them.'
+                            : !_supported
+                                ? 'Unsaved · Only Cloud Storage persistence is supported; other kinds remain local.'
+                                : count == 0
+                                    ? 'No placement to save.'
+                                    : 'Unsaved · Save Cloud Storage placements explicitly. Configuration is not invented.';
     emit(state.copyWith(
         canSave: _resources != null &&
             state.active != null &&
             (uncertain ||
                 _supported && !_unsupportedRemoval && _dirty && count > 0) &&
             !state.pending &&
-            !state.modalOpen,
+            !state.modalOpen &&
+            !deletion.unresolved &&
+            deletion.receipt == null &&
+            !_grid.state.resources.values
+                .any((resource) => resource.deletion != null),
+        deletion: deletion,
         saved: saved,
         saveUncertain: uncertain,
         persistenceMessage: message));
@@ -617,6 +647,13 @@ class DesignCubit extends Cubit<DesignState> {
       if (isClosed) return;
       _confirmed = Map.unmodifiable(resources);
       _attempts.remove(id);
+      final previousDeletion = _deletions[id];
+      if (previousDeletion?.target?.resource.id != null &&
+          !rows.any((row) => row.id == previousDeletion!.target!.resource.id)) {
+        // Opening a verified snapshot replaces stale view state without claiming
+        // that an unobserved cloud operation succeeded.
+        _deletions.remove(id);
+      }
       _saveProblem = null;
       emit(DesignState(active: design));
       _feedback();
@@ -725,6 +762,7 @@ class DesignCubit extends Cubit<DesignState> {
 
   /// Captures one target/identity. Drafts never enter the renderable grid.
   void openResourceConfiguration() {
+    if (_deletionBlocksEdits) return;
     if (isClosed || state.pending || state.modalOpen || _resources == null) {
       return;
     }
@@ -1003,6 +1041,7 @@ class DesignCubit extends Cubit<DesignState> {
   @override
   Future<void> close() async {
     _listGeneration++;
+    _releaseDeletion();
     await _subscription.cancel();
     return super.close();
   }

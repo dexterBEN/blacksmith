@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../models/placed_resource.dart';
 import '../../models/persisted_resource.dart';
 import '../../models/resource_configuration.dart';
+import '../../models/resource_deletion.dart';
 
 import '../../models/grid_position.dart';
 import '../../models/resource_kind.dart';
@@ -82,4 +83,20 @@ class ChangeResourceConfiguration extends IsomapGridEvent {
   final ResourceConfiguration configuration;
   @override
   List<Object?> get props => [position, configuration];
+}
+
+/// Only the confirmed user intent crosses the application boundary.
+class ResourceDeletionRequested extends IsomapGridEvent {
+  ResourceDeletionRequested(this.target,
+      {this.action = ResourceDeletionAction.delete});
+  final ResourceDeletionTarget target;
+  final ResourceDeletionAction action;
+  final completed = Completer<void>();
+}
+
+/// Acknowledged by the grid owner after authoritative success, never by a view.
+class ApplyResourceDeletion extends IsomapGridEvent {
+  ApplyResourceDeletion(this.target);
+  final ResourceDeletionTarget target;
+  final applied = Completer<bool>();
 }
