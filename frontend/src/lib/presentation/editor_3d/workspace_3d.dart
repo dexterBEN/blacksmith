@@ -2,6 +2,7 @@ import 'dart:async' as async;
 import 'dart:ffi';
 import 'package:godot_dart/godot_dart.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
+import '../../domain/models/resource_deletion.dart';
 import 'design_toolbar.dart';
 import 'inspector_3d.dart';
 import 'resource_palette_3d.dart';
@@ -33,6 +34,10 @@ class Workspace3D extends Control {
   WorkspaceDesignToolbar? _designToolbar;
   String? _creationTooltip;
   void Function()? _configureStorage, _onResourcesOpened, _onResourcesClosed;
+  void Function(ResourceDeletionTarget, ResourceDeletionAction)?
+      _deleteResource;
+  ResourceDeletionTarget? _deletionTarget;
+  ResourceDeletionState _deletion = const ResourceDeletionState();
   void Function(DesignToolbarPort?)? _onToolbarChanged;
   bool Function()? _hasActiveDesign;
   void Function()? _releaseResize;
@@ -56,10 +61,13 @@ class Workspace3D extends Control {
     required void Function() onResourcesOpened,
     required void Function() onResourcesClosed,
     required void Function(DesignToolbarPort?) onToolbarChanged,
+    void Function(ResourceDeletionTarget, ResourceDeletionAction)?
+        deleteResource,
   }) {
     final replacing = _bound;
     detach();
     _configureStorage = configureStorage;
+    _deleteResource = deleteResource;
     _hasActiveDesign = hasActiveDesign;
     _onResourcesOpened = onResourcesOpened;
     _onResourcesClosed = onResourcesClosed;
@@ -147,6 +155,9 @@ class Workspace3D extends Control {
       onConfigureStorageRequested: () {
         if (_current(generation)) _configureStorage?.call();
       },
+      onDeleteRequested: (target, action) {
+        if (_current(generation)) _deleteResource?.call(target, action);
+      },
     );
     final signal = _center.resized;
     final key = signal.connect(this, () {
@@ -167,6 +178,8 @@ class Workspace3D extends Control {
     _configured = false;
     _bound = false;
     _hasActiveDesign = null;
+    _deleteResource = null;
+    _deletionTarget = null;
     _configureStorage = _onResourcesOpened = _onResourcesClosed = null;
     _onToolbarChanged = null;
     final release = _releaseResize;
@@ -254,6 +267,7 @@ class Workspace3D extends Control {
   }
 
   bool get isResourcesOpen => _present && _resources.isVisible();
+  bool get isDeletionOpen => _present && _inspector.isDeletionOpen;
 
   void dismissResources() => _request(WorkspacePanel.library, false);
 
@@ -290,7 +304,9 @@ class Workspace3D extends Control {
         380.0.clamp(0.0, (size.y - 36.0).clamp(0.0, double.infinity));
     _inspector.applyLayout(
       visible: result.inspector,
-      position: Vector2(x: 82, y: size.y - inspectorHeight - 18),
+      position: Vector2(
+          x: size.x - layout.inspectorWidth - 18,
+          y: size.y - inspectorHeight - 18),
       size: Vector2(x: layout.inspectorWidth, y: inspectorHeight),
     );
     _resources.setVisible(result.library);
@@ -302,7 +318,8 @@ class Workspace3D extends Control {
   /// and the visible popup rectangles consume canvas input.
   bool blocksPointer(Vector2 point) =>
       _present &&
-      (_resources.blocksPointer(point) ||
+      (isDeletionOpen ||
+          _resources.blocksPointer(point) ||
           _dial.blocksPointer(point) ||
           _inspector.blocksPointer(point) ||
           _toolbarControls.any((control) {
@@ -312,6 +329,7 @@ class Workspace3D extends Control {
 
   bool handleInput(InputEvent? event) {
     if (!_present) return false;
+    if (isDeletionOpen) return _inspector.handleDeletionInput(event);
     if (isResourcesOpen) return _resources.handleInput(event);
     if (_blocked || !_hasDesign) return false;
     final panel = layout.resolve(getViewport()!.getVisibleRect().size.x);
@@ -337,10 +355,15 @@ class Workspace3D extends Control {
   }
 
   void render(IsomapGridState state,
-      {required bool blocked, required bool canConfigure}) {
+      {required bool blocked,
+      required bool canConfigure,
+      ResourceDeletionTarget? deletionTarget,
+      ResourceDeletionState deletion = const ResourceDeletionState()}) {
     _state = state;
     _blocked = blocked;
     _canConfigure = canConfigure;
+    _deletionTarget = deletionTarget;
+    _deletion = deletion;
     _renderCurrent();
   }
 
@@ -353,14 +376,18 @@ class Workspace3D extends Control {
     _emptyState.setVisible(!available);
     _dial.setVisible(available);
     if (!available ||
-        blocked ||
+        (blocked && !_deletion.pending) ||
         (_hadSelection && state.selected == null && !isResourcesOpen)) {
       _dial.collapse();
       _closePanels();
     }
     if (!_current(generation)) return;
     _dial.setAvailable(available && !blocked && !isResourcesOpen);
-    _inspector.render(state, blocked: blocked, canConfigure: canConfigure);
+    _inspector.render(state,
+        blocked: blocked,
+        canConfigure: canConfigure,
+        deletionTarget: _deletionTarget,
+        deletion: _deletion);
     _hadSelection = state.selected != null;
   }
 

@@ -299,6 +299,7 @@ idempotent; a lost response does not justify blindly creating another Design.
 | `GET /resources/{id}` | Optional exact `?include=configuration` | Plain `200 LegacyResource` or opt-in `200 Aggregate` with strong ETag; `404`; invalid include `400 invalid_include` |
 | `PUT /resources/{id}` | Same metadata shape as POST; omitted owner/classification follow compatibility rules | `200 LegacyResource`, `400`, `404`, `409`, or `412` on a concurrent revision conflict; unconditional replacement; increments revision, preserves configuration/identity/creation time |
 | `DELETE /resources/{id}` | None | `204` or `404`; `409 deployment_history_exists` / `resource_deleting`; only local undeployed aggregate deletion |
+| `DELETE /designs/{designId}/resources/{id}` | One strong Resource `If-Match`; no `If-None-Match` | Scoped undeployed deletion; `204` / `404`, missing precondition `428`, malformed precondition `400`, stale revision `412`; same history/lifecycle guards; never contacts Google |
 | `GET /resources/{resourceId}/configuration` | None | `200 Configuration`; absent Resource/document `404`; ineligible stored type/catalog `400`; unsupported historical document `409` |
 | `PUT /resources/{resourceId}/configuration` | Complete v1 envelope described below | `200 Configuration` for create/replace; `400`, `404`, `413`, lifecycle `409` or revision race `412`; unconditional, increments revision; never creates a Resource or calls Google |
 | `PUT /designs/{designId}/resources/{id}` | Complete configured body; **one** `If-None-Match: *` for creation or Resource `If-Match` for edit | `201 Aggregate` + `Location` on create, `200 Aggregate` on edit/no-op; `X-Resource-Write-Outcome`; see conflict table |
@@ -323,7 +324,7 @@ UTC timestamps; GUIDs are strings.
 | `LegacyResource` | `id,name,x,y,type,createdAtUtc` |
 | `DesignResource` | LegacyResource fields plus `designId` |
 | `Configuration` | `resourceId,schemaVersion,configuration` (the latter is a JSON object) |
-| `Aggregate` | `id,designId,resourceTypeId,name,x,y,type,createdAtUtc,revision,configurationState,configuration`; optional `deployment` is omitted when no operation exists |
+| `Aggregate` | `id,designId,resourceTypeId,name,x,y,type,createdAtUtc,revision,configurationState,configuration`; optional `deployment` and `deletion` (`DeletionReceipt`) are omitted when absent |
 | `Deployment` | `id,resourceId,designId,resourceRevision,projectId,bucketName,location,status,code,updatedAtUtc,remoteProjectNumber,remoteBucketId,remoteMetageneration,ownershipVerified` |
 | `DeletionReceipt` | `id,resourceId,designId,resourceRevision,projectId,bucketName,location,status,code,updatedAtUtc` |
 
@@ -603,6 +604,9 @@ resolved first** (`409 deployment_unresolved`). No history yields
 `409 deployment_required`; incompatible kind yields `400 unsupported_resource`;
 inconsistent recorded targets yield `409 deployment_target_conflict`.
 The target/marker comes from deployment history, **not current editable JSON**.
+Aggregate Resource and Design-resource reads expose an existing deletion receipt,
+including its original operation UUID, so a reopened frontend can resume recovery.
+After Resource cleanup the original operation GET remains available independently.
 The initial revision must match the Resource; retry uses the receipt's frozen
 revision. Missing If-Match returns `428 precondition_required`; malformed tags or
 If-None-Match return `400 invalid_precondition`; stale revisions return `412`.

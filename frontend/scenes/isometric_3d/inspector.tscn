@@ -65,6 +65,11 @@ autowrap_mode = 3
 layout_mode = 2
 text_overrun_behavior = 3
 
+[node name="Name" type="Label" parent="Content/Scroll/Details"]
+custom_minimum_size = Vector2(1, 0)
+layout_mode = 2
+autowrap_mode = 3
+
 [node name="Deployment" type="Label" parent="Content/Scroll/Details"]
 custom_minimum_size = Vector2(1, 0)
 layout_mode = 2
@@ -76,3 +81,24 @@ layout_mode = 2
 tooltip_text = "Open the existing Cloud Storage configuration dialog. Saving configuration does not deploy."
 disabled = true
 text = "Configure storage"
+
+[node name="Delete" type="Button" parent="Content/Scroll/Details"]
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.36, 0.4, 1)
+theme_override_colors/font_hover_color = Color(1, 0.55, 0.58, 1)
+disabled = true
+text = "Delete Resource"
+
+[node name="DeletionFeedback" type="Label" parent="Content/Scroll/Details"]
+custom_minimum_size = Vector2(1, 0)
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="DeletionConfirmation" type="ConfirmationDialog" parent="."]
+title = "Confirm resource deletion"
+transient = true
+exclusive = true
+dialog_hide_on_ok = false
+dialog_autowrap = true
+ok_button_text = "Delete"

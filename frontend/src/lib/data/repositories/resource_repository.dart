@@ -1,4 +1,6 @@
 import '../../domain/models/storage_deployment.dart';
+import '../../domain/models/storage_deletion.dart';
+import '../../domain/models/resource_deletion.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
@@ -191,6 +193,130 @@ class ResourceRepository {
     return result;
   }
 
+  StorageDeletion _deletion(dynamic value, String design, String resource,
+      {bool write = false}) {
+    if (value is! Map<String, dynamic> ||
+        value['id'] is! String ||
+        !PersistedResource.validId(value['id'] as String) ||
+        value['designId'] != design ||
+        value['resourceId'] != resource ||
+        value['resourceRevision'] is! int ||
+        (value['resourceRevision'] as int) < 1 ||
+        !const {'pending', 'succeeded', 'failed', 'unknown'}
+            .contains(value['status']) ||
+        value['code'] is! String ||
+        !RegExp(r'^[a-z_]{1,60}$').hasMatch(value['code'] as String) ||
+        value['status'] == 'succeeded' &&
+            !const {'bucket_deleted', 'bucket_absent'}
+                .contains(value['code']) ||
+        ['projectId', 'bucketName', 'location'].any((key) =>
+            value[key] is! String ||
+            !RegExp(r'^[a-z0-9-]{1,63}$').hasMatch(value[key] as String))) {
+      throw _invalid(write);
+    }
+    return StorageDeletion(
+        id: value['id'] as String,
+        resourceId: resource,
+        designId: design,
+        resourceRevision: value['resourceRevision'] as int,
+        projectId: value['projectId'] as String,
+        bucketName: value['bucketName'] as String,
+        location: value['location'] as String,
+        status: value['status'] as String,
+        code: value['code'] as String);
+  }
+
+  String _deletionRoute(String design, String resource, String operation) {
+    _id(design);
+    _id(resource);
+    _id(operation);
+    return '$_base/designs/$design/resources/$resource/deletions/$operation';
+  }
+
+  Future<void> deleteUnprovisioned(ResourceDeletionTarget target) async {
+    _id(target.designId);
+    _id(target.resource.id!);
+    if (target.remote || target.resource.etag == null) {
+      throw const ResourceFailure(
+          'Use the cloud deletion lifecycle for deployed resources.');
+    }
+    final response = await _send(
+        () => _client.delete(
+            Uri.parse(
+                '$_base/designs/${target.designId}/resources/${target.resource.id}'),
+            headers: {'If-Match': target.resource.etag!}),
+        write: true);
+    if (response.statusCode != 204) _error(response, write: true);
+  }
+
+  Future<StorageDeletion> deleteBucket(
+      ResourceDeletionTarget target, String operationId,
+      {required bool consent,
+      ResourceDeletionAction action = ResourceDeletionAction.delete,
+      StorageDeletion? receipt,
+      String? requestId}) async {
+    if (!consent || target.resource.id == null) {
+      throw const ResourceFailure(
+          'Explicit confirmation of the exact bucket deletion is required.');
+    }
+    final resourceId = target.resource.id!;
+    final route = _deletionRoute(target.designId, resourceId, operationId);
+    if (requestId != null) _id(requestId);
+    final revision = receipt?.resourceRevision ?? target.resource.revision;
+    if (revision == null || revision < 1) {
+      throw const ResourceFailure('Read the Resource revision first.');
+    }
+    final headers = {
+      'X-Blacksmith-Delete-Consent': 'true',
+      'If-Match': _tag(resourceId, revision)
+    };
+    final response = await _send(
+        () => action == ResourceDeletionAction.retry
+            ? _client.post(Uri.parse('$route/retry/${requestId!}'),
+                headers: headers)
+            : _client.put(Uri.parse(route), headers: headers),
+        write: true);
+    if (!{200, 202}.contains(response.statusCode)) {
+      _error(response, write: true);
+    }
+    return _checkedDeletion(response, target, operationId, receipt,
+        write: true);
+  }
+
+  Future<StorageDeletion> checkDeletion(
+      ResourceDeletionTarget target, String operationId,
+      {bool reconcile = false, StorageDeletion? receipt}) async {
+    final route =
+        _deletionRoute(target.designId, target.resource.id!, operationId);
+    final response = await _send(() => reconcile
+        ? _client.post(Uri.parse('$route/reconcile'))
+        : _client.get(Uri.parse(route)));
+    if (!{200, 202}.contains(response.statusCode)) _error(response);
+    return _checkedDeletion(response, target, operationId, receipt);
+  }
+
+  StorageDeletion _checkedDeletion(
+      http.Response response,
+      ResourceDeletionTarget target,
+      String operationId,
+      StorageDeletion? previous,
+      {bool write = false}) {
+    final result = _deletion(
+        _json(response, write: write), target.designId, target.resource.id!,
+        write: write);
+    final expected = previous ?? target.resource.deletion;
+    final deployment = target.resource.deployment;
+    if (result.id != operationId ||
+        result.resourceRevision !=
+            (expected?.resourceRevision ?? target.resource.revision) ||
+        result.projectId != (expected?.projectId ?? deployment?.projectId) ||
+        result.bucketName != (expected?.bucketName ?? deployment?.bucketName) ||
+        result.location != (expected?.location ?? deployment?.location)) {
+      throw _invalid(write);
+    }
+    return result;
+  }
+
   String configurationText(ResourceConfiguration? value,
           {bool legacy = false}) =>
       CloudStorageConfigurationDocument.format(value, legacy: legacy);
@@ -271,7 +397,13 @@ class ResourceRepository {
       'deployment_target_locked',
       'project_not_approved',
       'deployment_disabled',
-      'operation_id_reused'
+      'operation_id_reused',
+      'resource_deleting',
+      'deployment_history_exists',
+      'deployment_unresolved',
+      'deletion_unresolved',
+      'deletion_not_found',
+      'deployment_target_conflict'
     };
     String? code;
     try {
@@ -409,6 +541,11 @@ class ResourceRepository {
         etag: _tag(id, revision),
         configuration: configuration,
         configurationState: state as String,
+        deletion: value['deletion'] == null
+            ? null
+            : _deletion(
+                value['deletion'], owner.toLowerCase(), id.toLowerCase(),
+                write: write),
         deployment: value['deployment'] == null
             ? null
             : _deployment(

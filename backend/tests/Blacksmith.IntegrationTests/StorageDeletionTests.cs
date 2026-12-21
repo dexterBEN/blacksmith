@@ -232,5 +232,64 @@ public sealed class StorageDeletionTests : IDisposable
         Assert.Equal(1, _factory.Cloud.Deletes);
         await AssertLocal(false);
     }
+    [Fact]
+    public async Task Resource_reads_expose_the_original_deletion_receipt_for_restart_recovery_without_secrets()
+    {
+        await Deploy();
+        _factory.Cloud.DeleteFailure = "bucket_not_empty";
+        await Command();
+        foreach (var path in new[] { $"/resources/{_resource}?include=configuration", $"/designs/{_design}/resources?include=configuration" })
+        {
+            var response = await _client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var json = await response.Content.ReadAsStringAsync();
+            var body = JsonDocument.Parse(json).RootElement;
+            if (body.ValueKind == JsonValueKind.Array) body = body[0];
+            var receipt = body.GetProperty("deletion");
+            Assert.Equal(_operation, receipt.GetProperty("id").GetGuid());
+            Assert.Equal(_resource, receipt.GetProperty("resourceId").GetGuid());
+            Assert.Equal("bucket_not_empty", receipt.GetProperty("code").GetString());
+            Assert.DoesNotContain("ownershipMarker", json, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Equal(1, _factory.Cloud.Deletes);
+    }
+
+    [Fact]
+    public async Task Scoped_local_delete_requires_current_revision_and_never_deletes_deployed_resources()
+    {
+        await Deploy();
+        var path = $"/designs/{_design}/resources/{_resource}";
+        Assert.Equal((HttpStatusCode)428, (await _client.DeleteAsync(path)).StatusCode);
+        using var stale = new HttpRequestMessage(HttpMethod.Delete, path);
+        stale.Headers.TryAddWithoutValidation("If-Match", $"\"resource-{_resource:N}-r2\"");
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await _client.SendAsync(stale)).StatusCode);
+        using var deployed = new HttpRequestMessage(HttpMethod.Delete, path);
+        deployed.Headers.TryAddWithoutValidation("If-Match", $"\"resource-{_resource:N}-r1\"");
+        Assert.Equal(HttpStatusCode.Conflict, (await _client.SendAsync(deployed)).StatusCode);
+        await AssertLocal(true);
+        Assert.Equal(0, _factory.Cloud.Deletes);
+    }
+
+    [Fact]
+    public async Task Scoped_delete_of_unprovisioned_record_removes_only_its_owned_aggregate_without_cloud_calls()
+    {
+        var created = await _client.PostAsJsonAsync("/resources", new {
+            designId = _design, name = "Local storage", type = "gcp.storage.bucket", x = 1, y = 1
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var resource = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var wrongDesign = new HttpRequestMessage(HttpMethod.Delete, $"/designs/{Guid.NewGuid()}/resources/{resource}");
+        wrongDesign.Headers.TryAddWithoutValidation("If-Match", $"\"resource-{resource:N}-r1\"");
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.SendAsync(wrongDesign)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/resources/{resource}")).StatusCode);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/designs/{_design}/resources/{resource}");
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"resource-{resource:N}-r1\"");
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.SendAsync(request)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/resources/{resource}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await _client.GetAsync($"/designs/{_design}")).StatusCode);
+        Assert.Equal(0, _factory.Cloud.Creates);
+        Assert.Equal(0, _factory.Cloud.Deletes);
+    }
+
     public void Dispose() { _client.Dispose(); _factory.Dispose(); _connection.Dispose(); }
 }

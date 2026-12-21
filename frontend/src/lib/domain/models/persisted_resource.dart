@@ -1,4 +1,5 @@
 import 'storage_deployment.dart';
+import 'storage_deletion.dart';
 import 'package:equatable/equatable.dart';
 import 'grid_position.dart';
 import 'resource_configuration.dart';
@@ -16,7 +17,8 @@ class PersistedResource extends Equatable {
       this.etag,
       this.configuration,
       this.configurationState = 'absent',
-      this.deployment});
+      this.deployment,
+      this.deletion});
   static const storageType = 'gcp.storage.bucket';
   static const catalogCode = 'storage';
   static const displayName = 'Cloud Storage';
@@ -30,6 +32,7 @@ class PersistedResource extends Equatable {
   final String? etag;
   final ResourceConfiguration? configuration;
   final StorageDeployment? deployment;
+  final StorageDeletion? deletion;
   final String configurationState;
   int get x => position.col;
   int get y => position.row;
@@ -49,6 +52,7 @@ class PersistedResource extends Equatable {
         etag,
         configuration,
         configurationState,
-        deployment
+        deployment,
+        deletion
       ];
 }

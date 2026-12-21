@@ -9,6 +9,7 @@ import '../../domain/bloc/isomap_grid/isomap_grid_bloc.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_event.dart';
 import '../../domain/bloc/isomap_grid/isomap_grid_state.dart';
 import '../../domain/models/resource_kind.dart';
+import '../../domain/models/resource_deletion.dart';
 import 'camera_zoom.dart';
 import 'grid_layout.dart';
 import 'grid_renderer_3d.dart';
@@ -151,6 +152,11 @@ class Isometric3DGrid extends Node3D {
         onToolbarChanged: (toolbar) {
           if (_active) _designEditor?.setToolbar(toolbar);
         },
+        deleteResource: (target, action) {
+          if (_active && !_designBlocked && !bloc.isClosed) {
+            bloc.add(ResourceDeletionRequested(target, action: action));
+          }
+        },
         configureStorage: () {
           if (_active && !_designBlocked && di.sl.isRegistered<DesignCubit>()) {
             di.sl<DesignCubit>().openResourceConfiguration();
@@ -183,6 +189,10 @@ class Isometric3DGrid extends Node3D {
 
   @override
   void vInput(InputEvent? event) {
+    if (_active && (_workspace?.isDeletionOpen ?? false)) {
+      if (_workspace!.handleInput(event)) getViewport()!.setInputAsHandled();
+      return;
+    }
     if (_active && (_workspace?.isResourcesOpen ?? false)) {
       if (_workspace!.handleInput(event)) getViewport()!.setInputAsHandled();
       return;
@@ -261,7 +271,8 @@ class Isometric3DGrid extends Node3D {
   bool get _designBlocked {
     final cubit =
         di.sl.isRegistered<DesignCubit>() ? di.sl<DesignCubit>() : null;
-    return cubit != null && (cubit.state.modalOpen || cubit.state.pending);
+    return (_workspace?.isDeletionOpen ?? false) ||
+        cubit != null && (cubit.state.modalOpen || cubit.state.pending);
   }
 
   bool get _hasActiveDesign =>
@@ -289,7 +300,11 @@ class Isometric3DGrid extends Node3D {
         cubit?.state.active != null && (cubit?.supportsPersistence ?? false);
     _palette?.render(state,
         blocked: blocked || !_hasActiveDesign, canConfigure: canConfigure);
-    _workspace?.render(state, blocked: blocked, canConfigure: canConfigure);
+    _workspace?.render(state,
+        blocked: blocked,
+        canConfigure: canConfigure,
+        deletionTarget: cubit?.deletionTarget(),
+        deletion: cubit?.state.deletion ?? const ResourceDeletionState());
   }
 
   @override

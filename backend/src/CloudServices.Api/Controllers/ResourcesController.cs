@@ -117,4 +117,19 @@ public sealed class ResourcesController(IResourceService resources) : Controller
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete([FromRoute] Guid id, CancellationToken ct) =>
         await resources.DeleteAsync(id, ct) ? NoContent() : NotFound();
+
+    [HttpDelete("/designs/{designId:guid}/resources/{id:guid}")]
+    public async Task<IActionResult> DeleteScoped(Guid designId, Guid id, CancellationToken ct)
+    {
+        if (Request.Headers.IfMatch.Count == 0)
+            return StatusCode(428, new { code = "precondition_required", error = "Read the Resource revision before deletion." });
+        var tag = Request.Headers.IfMatch.Count == 1 ? Request.Headers.IfMatch[0] : null;
+        var prefix = $"\"resource-{id:N}-r";
+        if (Request.Headers.IfNoneMatch.Count != 0 || tag is null ||
+            !tag.StartsWith(prefix, StringComparison.Ordinal) || !tag.EndsWith('"') ||
+            !long.TryParse(tag.AsSpan(prefix.Length, tag.Length - prefix.Length - 1), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var revision) || revision <= 0 || tag != Tag(id, revision))
+            return BadRequest(new { code = "invalid_precondition", error = "Use one strong Resource revision tag." });
+        return await resources.DeleteScopedAsync(designId, id, revision, ct) ? NoContent() : NotFound();
+    }
 }
