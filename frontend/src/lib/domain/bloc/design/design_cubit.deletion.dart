@@ -42,6 +42,18 @@ extension ResourceDeletionCoordination on DesignCubit {
       (!selection || _grid.state.selected == target.position) &&
       _grid.state.resources[target.position] == target.resource;
 
+  bool _matchesDeletionRead(PersistedResource current,
+      ResourceDeletionTarget target, StorageDeletion? receipt) {
+    final canonical = PlacedResource.fromPersisted(current,
+        localKey: target.resource.localKey);
+    // A failed operation persists its receipt without replacing the retained
+    // grid snapshot. Only that exact known receipt may differ from the snapshot.
+    return current.position == target.position &&
+        canonical.sameSavedContent(target.resource) &&
+        canonical.deployment == target.resource.deployment &&
+        canonical.deletion == receipt;
+  }
+
   void _publishDeletion(ResourceDeletionState operation) {
     _deletions[operation.target!.designId] = operation;
     if (!isClosed && state.active?.id == operation.target!.designId) {
@@ -101,9 +113,7 @@ extension ResourceDeletionCoordination on DesignCubit {
                 target.designId, target.resource.id!,
                 rows: _grid.state.rows, cols: _grid.state.cols);
             if (!_matchesDeletion(target, selection: true) ||
-                PlacedResource.fromPersisted(current,
-                        localKey: target.resource.localKey) !=
-                    target.resource) {
+                !_matchesDeletionRead(current, target, receipt)) {
               throw const ResourceFailure(
                   'The resource changed. Reopen the Design and confirm again.');
             }

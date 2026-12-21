@@ -7,6 +7,7 @@ import 'package:blacksmith_front/domain/bloc/isomap_grid/isomap_grid_event.dart'
 import 'package:blacksmith_front/domain/models/design.dart';
 import 'package:blacksmith_front/domain/models/grid_position.dart';
 import 'package:blacksmith_front/domain/models/persisted_resource.dart';
+import 'package:blacksmith_front/domain/models/resource_configuration.dart';
 import 'package:blacksmith_front/domain/models/resource_deletion.dart';
 import 'package:blacksmith_front/domain/models/resource_kind.dart';
 import 'package:blacksmith_front/domain/models/storage_deletion.dart';
@@ -29,18 +30,71 @@ const deployment = StorageDeployment(
     ownershipVerified: true);
 
 PersistedResource record(
-        {StorageDeployment? cloud, StorageDeletion? receipt}) =>
+        {StorageDeployment? cloud,
+        StorageDeletion? receipt,
+        String id = fixtures.rid,
+        String designId = fixtures.id,
+        GridPos at = position,
+        int revision = 1,
+        String etag = tag,
+        ResourceConfiguration? configuration,
+        String configurationState = 'absent'}) =>
     PersistedResource(
-        id: fixtures.rid,
-        designId: fixtures.id,
-        position: position,
-        etag: tag,
+        id: id,
+        designId: designId,
+        position: at,
+        revision: revision,
+        etag: etag,
+        configuration: configuration,
+        configurationState: configurationState,
         deployment: cloud,
         deletion: receipt);
 
+StorageDeployment changedDeployment(
+        {String? bucketName, bool? ownershipVerified, String? status}) =>
+    StorageDeployment(
+        id: deployment.id,
+        resourceId: deployment.resourceId,
+        designId: deployment.designId,
+        resourceRevision: deployment.resourceRevision,
+        projectId: deployment.projectId,
+        bucketName: bucketName ?? deployment.bucketName,
+        location: deployment.location,
+        status: status ?? deployment.status,
+        code: deployment.code,
+        ownershipVerified: ownershipVerified ?? deployment.ownershipVerified);
+
+StorageDeletion changedReceipt(StorageDeletion source,
+        {String? id,
+        String? resourceId,
+        String? designId,
+        int? resourceRevision,
+        String? projectId,
+        String? bucketName,
+        String? location,
+        String? status,
+        String? code}) =>
+    StorageDeletion(
+        id: id ?? source.id,
+        resourceId: resourceId ?? source.resourceId,
+        designId: designId ?? source.designId,
+        resourceRevision: resourceRevision ?? source.resourceRevision,
+        projectId: projectId ?? source.projectId,
+        bucketName: bucketName ?? source.bucketName,
+        location: location ?? source.location,
+        status: status ?? source.status,
+        code: code ?? source.code);
+
 class Deletions extends fixtures.Resources {
   int deletes = 0, checks = 0;
+  final requests = <({
+    String operationId,
+    ResourceDeletionAction action,
+    StorageDeletion? receipt,
+    String? requestId
+  })>[];
   ResourceDeletionTarget? sent;
+  PersistedResource? preflight;
   String? operation;
   String outcome = 'succeeded';
   String code = 'bucket_deleted';
@@ -60,7 +114,7 @@ class Deletions extends fixtures.Resources {
   @override
   Future<PersistedResource> getById(String designId, String id,
           {int rows = 6, int cols = 6}) async =>
-      records.singleWhere((r) => r.id == id);
+      preflight ?? records.singleWhere((r) => r.id == id);
   @override
   Future<void> deleteUnprovisioned(ResourceDeletionTarget target) async {
     deletes++;
@@ -81,11 +135,36 @@ class Deletions extends fixtures.Resources {
     deletes++;
     sent = target;
     operation = operationId;
+    requests.add((
+      operationId: operationId,
+      action: action,
+      receipt: receipt,
+      requestId: requestId
+    ));
     if (action == ResourceDeletionAction.retry) expect(requestId, isNotNull);
     if (gate != null) await gate!.future;
     if (failure != null) throw failure!;
-    if (outcome == 'succeeded') records = [];
-    return result(target, operationId);
+    final response = result(target, operationId);
+    records = [
+      for (final saved in records)
+        if (saved.id != target.resource.id)
+          saved
+        else if (!response.succeeded)
+          PersistedResource(
+              id: saved.id,
+              designId: saved.designId,
+              position: saved.position,
+              name: saved.name,
+              type: saved.type,
+              catalogId: saved.catalogId,
+              revision: saved.revision,
+              etag: saved.etag,
+              configuration: saved.configuration,
+              configurationState: saved.configurationState,
+              deployment: saved.deployment,
+              deletion: response)
+    ];
+    return response;
   }
 
   @override
@@ -233,6 +312,174 @@ void main() {
     expect(resources.deletes, 1);
     expect(resources.sent, target);
     expect(grid.state.resources, isEmpty);
+  });
+  test('same-session retry accepts the expected newly persisted failed receipt',
+      () async {
+    resources.records = [record(cloud: deployment)];
+    await open();
+    final target = cubit.deletionTarget()!;
+    resources.outcome = 'failed';
+    resources.code = 'bucket_not_empty';
+    await request(target);
+    final failed = cubit.state.deletion.receipt!;
+    expect(cubit.state.deletion.status, ResourceDeletionStatus.failed);
+    expect(grid.state.resources[position], target.resource);
+    expect(target.resource.deletion, isNull);
+    expect(resources.requests.single.action, ResourceDeletionAction.delete);
+    expect(resources.requests.single.requestId, isNull);
+    expect(failed.id, resources.requests.single.operationId);
+
+    // The backend persists the receipt even though the retained grid snapshot
+    // predates the deletion. Retry without reopening or changing the resource.
+    resources.records = [record(cloud: deployment, receipt: failed)];
+    resources.outcome = 'succeeded';
+    resources.code = 'bucket_deleted';
+    resources.gate = Completer<void>();
+    final confirmation = ResourceDeletionConfirmation(
+        cubit.deletionTarget()!, cubit.state.deletion);
+    expect(confirmation.action, ResourceDeletionAction.retry);
+    final retry = request(confirmation.target, action: confirmation.action);
+    await tick();
+    expect(resources.deletes, 2);
+    expect(grid.state.resources[position], target.resource);
+    expect(cubit.state.deletion.pending, true);
+    final sent = resources.requests.last;
+    expect(sent.action, ResourceDeletionAction.retry);
+    expect(sent.operationId, failed.id);
+    expect(sent.receipt, failed);
+    expect(PersistedResource.validId(sent.requestId!), true);
+    resources.gate!.complete();
+    await retry;
+    expect(cubit.state.deletion.status, ResourceDeletionStatus.succeeded);
+    expect(cubit.state.deletion.operationId, failed.id);
+    expect(grid.state.resources, isEmpty);
+    expect(
+        resources.gets, 2); // Initial load and authoritative success read-back.
+  });
+  test(
+      'retry accepts an updated receipt while the grid retains an older receipt',
+      () async {
+    const failed = StorageDeletion(
+        id: fixtures.id,
+        resourceId: fixtures.rid,
+        designId: fixtures.id,
+        resourceRevision: 1,
+        projectId: 'example-project-123',
+        bucketName: 'original-bucket',
+        location: 'europe-west9',
+        status: 'failed',
+        code: 'bucket_not_empty');
+    resources.records = [record(cloud: deployment, receipt: failed)];
+    await open();
+    resources.outcome = 'failed';
+    resources.code = 'provider_rejected';
+    await request(cubit.deletionTarget()!,
+        action: ResourceDeletionAction.retry);
+    final updated = cubit.state.deletion.receipt!;
+    expect(updated.id, failed.id);
+    expect(updated.code, 'provider_rejected');
+    expect(grid.state.resources[position]!.deletion, failed);
+    expect(resources.records.single.deletion, updated);
+    expect(resources.deletes, 1);
+
+    resources.outcome = 'succeeded';
+    resources.code = 'bucket_deleted';
+    await request(cubit.deletionTarget()!,
+        action: ResourceDeletionAction.retry);
+    expect(cubit.state.deletion.status, ResourceDeletionStatus.succeeded);
+    expect(grid.state.resources, isEmpty);
+    expect(resources.requests, hasLength(2));
+    expect(
+        resources.requests.every((r) =>
+            r.operationId == failed.id &&
+            r.action == ResourceDeletionAction.retry),
+        true);
+    final requestIds = resources.requests.map((r) => r.requestId).toSet();
+    expect(requestIds, hasLength(2));
+    expect(requestIds.every((id) => PersistedResource.validId(id!)), true);
+    expect(resources.requests.last.receipt, updated);
+  });
+  for (final change in <String, PersistedResource Function(StorageDeletion)>{
+    'resource identity': (receipt) =>
+        record(cloud: deployment, receipt: receipt, id: fixtures.id),
+    'Design identity': (receipt) =>
+        record(cloud: deployment, receipt: receipt, designId: fixtures.rid),
+    'position': (receipt) =>
+        record(cloud: deployment, receipt: receipt, at: neighbor),
+    'revision': (receipt) =>
+        record(cloud: deployment, receipt: receipt, revision: 2),
+    'ETag': (receipt) =>
+        record(cloud: deployment, receipt: receipt, etag: 'changed-revision'),
+    'configuration': (receipt) => record(
+        cloud: deployment,
+        receipt: receipt,
+        configuration: ResourceConfiguration(schemaVersion: 1, values: {
+          'projectId': 'example-project-123',
+          'bucketName': 'changed-bucket',
+          'location': 'europe-west9'
+        })),
+    'configuration state': (receipt) => record(
+        cloud: deployment, receipt: receipt, configurationState: 'validated'),
+    'deployment target': (receipt) => record(
+        cloud: changedDeployment(bucketName: 'changed-bucket'),
+        receipt: receipt),
+    'deployment ownership': (receipt) => record(
+        cloud: changedDeployment(ownershipVerified: false), receipt: receipt),
+    'deployment lifecycle': (receipt) =>
+        record(cloud: changedDeployment(status: 'unknown'), receipt: receipt),
+    'missing deployment': (receipt) => record(receipt: receipt),
+    'missing receipt': (receipt) => record(cloud: deployment),
+    for (final field in <String, StorageDeletion Function(StorageDeletion)>{
+      'operation identity': (receipt) =>
+          changedReceipt(receipt, id: fixtures.id),
+      'resource identity': (receipt) =>
+          changedReceipt(receipt, resourceId: fixtures.id),
+      'Design identity': (receipt) =>
+          changedReceipt(receipt, designId: fixtures.rid),
+      'revision': (receipt) => changedReceipt(receipt, resourceRevision: 2),
+      'project': (receipt) =>
+          changedReceipt(receipt, projectId: 'other-project'),
+      'bucket': (receipt) =>
+          changedReceipt(receipt, bucketName: 'other-bucket'),
+      'location': (receipt) => changedReceipt(receipt, location: 'us-central1'),
+      'lifecycle': (receipt) => changedReceipt(receipt, status: 'unknown'),
+      'result code': (receipt) =>
+          changedReceipt(receipt, code: 'provider_rejected'),
+    }.entries)
+      'receipt ${field.key}': (receipt) =>
+          record(cloud: deployment, receipt: field.value(receipt)),
+  }.entries) {
+    test('retry still rejects a changed ${change.key}', () async {
+      resources.records = [record(cloud: deployment)];
+      await open();
+      final target = cubit.deletionTarget()!;
+      resources.outcome = 'failed';
+      resources.code = 'bucket_not_empty';
+      await request(target);
+      final receipt = cubit.state.deletion.receipt!;
+      resources.preflight = change.value(receipt);
+      resources.outcome = 'succeeded';
+      resources.code = 'bucket_deleted';
+      await request(cubit.deletionTarget()!,
+          action: ResourceDeletionAction.retry);
+      expect(resources.deletes, 1); // No second command reached the repository.
+      expect(grid.state.resources[position], target.resource);
+      expect(cubit.state.deletion.status, ResourceDeletionStatus.failed);
+      expect(cubit.state.deletion.receipt, receipt);
+      expect(cubit.state.deletion.message, contains('The resource changed.'));
+    });
+  }
+  test('initial deletion cannot adopt an unexpected server receipt', () async {
+    resources.records = [record(cloud: deployment)];
+    await open();
+    final target = cubit.deletionTarget()!;
+    resources.preflight = record(
+        cloud: deployment, receipt: resources.result(target, fixtures.id));
+    await request(target);
+    expect(resources.deletes, 0);
+    expect(grid.state.resources[position], target.resource);
+    expect(cubit.state.deletion.status, ResourceDeletionStatus.failed);
+    expect(cubit.state.deletion.message, contains('The resource changed.'));
   });
   for (final status in ['pending', 'unknown', 'failed']) {
     test('$status outcome retains placement and safe recovery', () async {

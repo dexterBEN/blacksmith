@@ -5,8 +5,8 @@
 [ext_resource type="Material" path="res://scenes/isometric_3d/backdrop_material.tres" id="3_backdrop"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/workspace_controls.tscn" id="4_workspace"]
 [ext_resource type="PackedScene" path="res://scenes/isometric_3d/design_controls.tscn" id="8_design"]
-[ext_resource type="Script" uid="uid://buh6f5g5kyf6b" path="res://src/lib/presentation/editor_3d/grid_renderer_3d.dart" id="9_grid_renderer"]
-[ext_resource type="Script" uid="uid://uao0lxmo8ytg" path="res://src/lib/presentation/editor_3d/resource_renderer_3d.dart" id="10_resource_renderer"]
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/grid_renderer_3d.dart" id="9_grid_renderer"]
+[ext_resource type="Script" path="res://src/lib/presentation/editor_3d/resource_renderer_3d.dart" id="10_resource_renderer"]
 
 [sub_resource type="Environment" id="Environment_board"]
 background_mode = 1

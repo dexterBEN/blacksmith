@@ -12,6 +12,7 @@ import '../../models/resource_kind.dart';
 import '../../models/placed_resource.dart';
 import '../../models/resource_configuration_draft.dart';
 import '../../models/resource_deletion.dart';
+import '../../models/storage_deletion.dart';
 import '../isomap_grid/isomap_grid_bloc.dart';
 import '../isomap_grid/isomap_grid_event.dart';
 import '../isomap_grid/isomap_grid_state.dart';
