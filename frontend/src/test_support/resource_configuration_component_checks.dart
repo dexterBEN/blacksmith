@@ -50,7 +50,7 @@ DesignState _state(ResourceConfigurationDraft? draft, {bool pending = false}) =>
         status: pending ? DesignStatus.saving : DesignStatus.editing);
 
 void main() {
-  attachScriptResolver();
+  populateScriptResolver();
   GD.print(Variant('BLACKSMITH_CONFIGURATION_COMPONENT_READY'));
   if (Engine.singleton.isEditorHint()) return;
   async.Timer.run(() async {

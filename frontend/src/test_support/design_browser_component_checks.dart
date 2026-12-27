@@ -13,7 +13,7 @@ import '../lib/presentation/editor_3d/design_browser_3d.dart';
 const _content = 'Dialog/Content';
 const _id = '11111111-1111-4111-8111-111111111111';
 void main() {
-  attachScriptResolver();
+  populateScriptResolver();
   GD.print(Variant('BLACKSMITH_BROWSER_COMPONENT_READY'));
   if (Engine.singleton.isEditorHint()) return;
   async.Timer.run(() async {
