@@ -13,7 +13,7 @@ import 'isometric_3d_selection_checks.dart';
 
 /// Isolated launch/test entrypoint: only a fake selection fixture is registered.
 void main() {
-  attachScriptResolver();
+  populateScriptResolver();
   GD.print(Variant('BLACKSMITH_ISSUE17_DART_READY'));
   if (Engine.singleton.isEditorHint()) return;
   final fixture = SelectionFixture();

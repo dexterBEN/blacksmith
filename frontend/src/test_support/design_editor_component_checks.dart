@@ -120,7 +120,7 @@ class _Toolbar implements DesignToolbarPort {
 }
 
 void main() {
-  attachScriptResolver();
+  populateScriptResolver();
   GD.print(Variant('BLACKSMITH_DESIGN_EDITOR_COMPONENT_READY'));
   if (Engine.singleton.isEditorHint()) return;
   async.Timer.run(() async {

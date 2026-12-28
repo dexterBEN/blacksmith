@@ -46,7 +46,7 @@ InputEventKey _key(Key key, {bool shift = false, bool echo = false}) =>
       ..setEcho(echo);
 
 void main() {
-  attachScriptResolver();
+  populateScriptResolver();
   GD.print(Variant('BLACKSMITH_RESOURCE_PALETTE_COMPONENT_READY'));
   if (Engine.singleton.isEditorHint()) return;
   async.Timer.run(() async {
