@@ -26,7 +26,8 @@ void main() {
   }
 
   Future<void> place(ResourceKind kind) async {
-    bloc.add(PlaceResource(kind));
+    bloc.add(PlaceResource(kind,
+        target: bloc.state.selected!, context: bloc.state.placementContext));
     await until((state) => state.tiles[state.selected] == kind);
   }
 
@@ -61,7 +62,8 @@ void main() {
     bloc.add(const ClearTileSelection());
     await until((state) => state.selected == null);
     expect(bloc.state.resources, resources);
-    bloc.add(const PlaceResource(ResourceKind.cloudVpn));
+    bloc.add(PlaceResource(ResourceKind.cloudVpn,
+        target: const GridPos(0, 0), context: bloc.state.placementContext));
     bloc.add(const ClearTileSelection());
     await tick();
     expect(bloc.state.selected, isNull);
@@ -111,7 +113,8 @@ void main() {
   test('placement without selection changes nothing and sends no request',
       () async {
     for (final kind in ResourceKind.values) {
-      bloc.add(PlaceResource(kind));
+      bloc.add(PlaceResource(kind,
+          target: const GridPos(0, 0), context: bloc.state.placementContext));
     }
     await tick();
     expect(bloc.state.selected, isNull);
@@ -127,7 +130,8 @@ void main() {
       const GridPos(0, 6),
     ]) {
       bloc.add(TileClicked(position));
-      bloc.add(const PlaceResource(ResourceKind.cloudStorage));
+      bloc.add(PlaceResource(ResourceKind.cloudStorage,
+          target: position, context: bloc.state.placementContext));
     }
     await tick();
     expect(bloc.state.selected, isNull);
@@ -147,7 +151,9 @@ void main() {
       await select(const GridPos(0, 0));
       await place(kind);
       for (var i = 0; i < 10; i++) {
-        bloc.add(PlaceResource(kind));
+        bloc.add(PlaceResource(kind,
+            target: bloc.state.selected!,
+            context: bloc.state.placementContext));
       }
       await tick();
       expect(bloc.state.tiles, {const GridPos(0, 0): kind});
@@ -210,7 +216,8 @@ void main() {
     local.add(const TileClicked(GridPos(1, 1)));
     await local.stream
         .firstWhere((state) => state.selected == const GridPos(1, 1));
-    local.add(const PlaceResource(ResourceKind.cloudStorage));
+    local.add(PlaceResource(ResourceKind.cloudStorage,
+        target: local.state.selected!, context: local.state.placementContext));
     await local.stream.firstWhere((state) => state.tiles.isNotEmpty);
     expect(local.state.tiles, {const GridPos(1, 1): ResourceKind.cloudStorage});
   });

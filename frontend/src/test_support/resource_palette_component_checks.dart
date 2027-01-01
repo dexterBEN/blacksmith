@@ -22,11 +22,14 @@ import '../lib/presentation/editor_3d/resource_visuals_3d.dart';
 
 const _target = GridPos(2, 3);
 const _other = GridPos(1, 1);
+// Repeated projections belong to this same fixture context.
+final _fixtureContext = Object();
 IsomapGridState _state(
         {GridPos? selected = _target, PlacedResource? resource}) =>
     IsomapGridState(
         rows: 6,
         cols: 6,
+        placementContext: _fixtureContext,
         selected: selected,
         resources: resource == null ? {} : {_target: resource});
 void _check(bool ok, String message) {
@@ -96,7 +99,7 @@ Future<void> _component(SceneTree tree) async {
 
   var stagedCalls = 0;
   final staged = packed.instantiate()!.as<ResourcePalette3D>()!;
-  staged.configure(onChosen: (_, __) async {
+  staged.configure(onChosen: (_, __, ___) async {
     stagedCalls++;
   }, onPlaced: () {
     stagedCalls++;
@@ -126,8 +129,9 @@ Future<void> _component(SceneTree tree) async {
   Label feedback() => p.getNodeT<Label>('Dialog/Content/Feedback')!;
   var calls = 0, placed = 0, dismissed = 0, obsolete = 0;
   async.Completer<void>? held;
-  Future<void> choose(ResourceKind kind, GridPos target) {
+  Future<void> choose(ResourceKind kind, GridPos target, Object context) {
     _check(target == _target, 'Original captured target.');
+    _check(identical(context, _fixtureContext), 'Original captured context.');
     calls++;
     return held!.future;
   }
@@ -262,6 +266,12 @@ Future<void> _component(SceneTree tree) async {
           feedback().getText().contains('selected tile changed') &&
           place().isDisabled(),
       'Returning target stays invalid.');
+  open();
+  row(ResourceKind.computeEngine).pressed.emit();
+  p.render(_state().copyWith(invalidatePlacement: true), canConfigure: true);
+  place().pressed.emit();
+  _check(calls == 3 && place().isDisabled(),
+      'A replaced context invalidates the same-coordinate draft.');
   // Both old success and old error must leave a fresh session untouched.
   for (final failure in [
     null,
@@ -355,7 +365,7 @@ Future<void> _component(SceneTree tree) async {
   _check(dismissed == 8 && obsolete == 0,
       'Three retained-instance cycles, callbacks once.');
 
-  p.configure(onChosen: (_, __) {
+  p.configure(onChosen: (_, __, ___) {
     final completion = async.Completer<void>();
     held = completion;
     p.detach();
@@ -421,7 +431,7 @@ Future<void> _component(SceneTree tree) async {
     _check(scroll.getVScroll() >= 0, 'Scroll usable at all supported sizes.');
   }
   final other = create('Independent');
-  other.configure(onChosen: (_, __) async {
+  other.configure(onChosen: (_, __, ___) async {
     obsolete++;
   }, onPlaced: () {
     obsolete++;
@@ -476,31 +486,24 @@ class _HeldGrid extends IsomapGridBloc {
   final _queued = <void Function()>[];
   @override
   void add(IsomapGridEvent event) {
-    if (event is PlaceResource) placements++;
-    super.add(event);
-  }
-
-  @override
-  async.Stream<IsomapGridState> get stream {
-    final source = super.stream;
-    return async.Stream<IsomapGridState>.multi((sink) {
-      var alive = true;
-      final sub = source.listen((state) {
-        void deliver() {
-          if (alive) sink.add(state);
-        }
-
+    if (event is PlaceResource) {
+      placements++;
+      // Apply the original intent immediately through the real reducer. Hold
+      // only this caller's acknowledgement, never state-stream notifications.
+      final forwarded = PlaceResource(event.kind,
+          target: event.target, context: event.context);
+      super.add(forwarded);
+      async.unawaited(forwarded.completed.future.then((result) {
+        void deliver() => event.completed.complete(result);
         if (hold) {
           _queued.add(deliver);
         } else {
           deliver();
         }
-      }, onError: sink.addError, onDone: sink.close);
-      sink.onCancel = () async {
-        alive = false;
-        await sub.cancel();
-      };
-    }, isBroadcast: true);
+      }));
+    } else {
+      super.add(event);
+    }
   }
 
   void release() {

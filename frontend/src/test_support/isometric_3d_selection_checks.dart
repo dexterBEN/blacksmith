@@ -135,8 +135,12 @@ class SelectionFixture {
       ..call('notify_mouse_entered');
     const cells = [GridPos(3, 1), GridPos(1, 2), GridPos(2, 4), GridPos(4, 3)];
     for (var i = 0; i < cells.length; i++) {
+      final selected = _bloc.stream.firstWhere((s) => s.selected == cells[i]);
       _bloc.add(TileClicked(cells[i]));
-      _bloc.add(PlaceResource(ResourceKind.values[i]));
+      await selected;
+      _bloc.add(PlaceResource(ResourceKind.values[i],
+          target: _bloc.state.selected!,
+          context: _bloc.state.placementContext));
       await _pause();
     }
     await checkToolbarOverlay(scene, _bloc,
@@ -192,8 +196,12 @@ class SelectionFixture {
     await dismissWorkspaceMenus(scene);
     const cells = [GridPos(3, 1), GridPos(1, 2), GridPos(2, 4), GridPos(4, 3)];
     for (var i = 0; i < cells.length; i++) {
+      final selected = _bloc.stream.firstWhere((s) => s.selected == cells[i]);
       _bloc.add(TileClicked(cells[i]));
-      _bloc.add(PlaceResource(ResourceKind.values[i]));
+      await selected;
+      _bloc.add(PlaceResource(ResourceKind.values[i],
+          target: _bloc.state.selected!,
+          context: _bloc.state.placementContext));
       await _pause();
     }
     await checkSpeedDial(scene, _bloc,

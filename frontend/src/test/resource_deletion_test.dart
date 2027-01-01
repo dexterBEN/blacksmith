@@ -224,11 +224,16 @@ void main() {
   test('unpublished draft removes locally and preserves selection and neighbor',
       () async {
     await open();
-    grid.add(const PlaceResource(ResourceKind.computeEngine));
+    grid.add(PlaceResource(ResourceKind.computeEngine,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await tick();
     final target = cubit.deletionTarget()!;
+    final selectedNeighbor =
+        grid.stream.firstWhere((s) => s.selected == neighbor);
     grid.add(const TileClicked(neighbor));
-    grid.add(const PlaceResource(ResourceKind.cloudVpn));
+    await selectedNeighbor;
+    grid.add(PlaceResource(ResourceKind.cloudVpn,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await tick();
     grid.add(const TileClicked(position));
     await tick();
@@ -269,7 +274,8 @@ void main() {
     await request(target);
     await cubit.save();
     cubit.open();
-    grid.add(const PlaceResource(ResourceKind.computeEngine));
+    grid.add(PlaceResource(ResourceKind.computeEngine,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await tick();
     expect(resources.deletes, 1);
     expect(resources.posts, 0);
@@ -643,7 +649,8 @@ void main() {
       'reopening metadata saved from a local UUID recovers by persisted identity',
       () async {
     await open();
-    grid.add(const PlaceResource(ResourceKind.cloudStorage));
+    grid.add(PlaceResource(ResourceKind.cloudStorage,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await tick();
     await cubit.save();
     final original = cubit.deletionTarget()!;

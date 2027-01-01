@@ -111,7 +111,8 @@ Future<void> checkWorkspace(Node scene, IsomapGridBloc grid, DesignCubit design,
           'Cloud Storage still opens its existing configuration dialog.');
       design.cancelResourceConfiguration();
       // Legacy local rendering fixture; no saving/deploying is implied.
-      grid.add(const PlaceResource(ResourceKind.cloudStorage));
+      grid.add(PlaceResource(ResourceKind.cloudStorage,
+          target: grid.state.selected!, context: grid.state.placementContext));
       await _settle();
     }
     _check(

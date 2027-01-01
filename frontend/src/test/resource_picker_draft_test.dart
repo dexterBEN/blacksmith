@@ -108,6 +108,18 @@ void main() {
     expect(draft.active, isFalse);
     expect(draft.chosen, isNull);
   });
+  test('context invalidation is sticky even at identical coordinates', () {
+    final draft = ResourcePickerDraft()
+      ..open(target)
+      ..choose(ResourceKind.computeEngine);
+    draft.observe(target, contextChanged: true);
+    draft.observe(target);
+    expect(draft.invalidated, isTrue);
+    expect(draft.canConfirm(eligible: true), isFalse);
+    draft.open(target);
+    draft.choose(ResourceKind.computeEngine);
+    expect(draft.canConfirm(eligible: true), isTrue);
+  });
   for (final failure in [
     const ResourcePickerFailure('Old typed failure'),
     StateError('Old generic failure'),

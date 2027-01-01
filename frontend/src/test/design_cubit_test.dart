@@ -38,7 +38,8 @@ void main() {
   Future<void> place() async {
     grid.add(const TileClicked(GridPos(0, 0)));
     await grid.stream.firstWhere((s) => s.selected != null);
-    grid.add(const PlaceResource(ResourceKind.cloudStorage));
+    grid.add(PlaceResource(ResourceKind.cloudStorage,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await grid.stream.firstWhere((s) => s.tiles.isNotEmpty);
   }
 

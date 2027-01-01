@@ -30,8 +30,8 @@ class ResourcePickerDraft {
     error = null;
   }
 
-  void observe(GridPos? current) {
-    if (active && current != target) {
+  void observe(GridPos? current, {bool contextChanged = false}) {
+    if (active && (current != target || contextChanged)) {
       invalidated = true;
       error =
           'The selected tile changed. Close Resources and select a tile again.';

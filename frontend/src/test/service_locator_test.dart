@@ -109,11 +109,13 @@ void main() {
       ResourceKind.computeEngine,
       ResourceKind.cloudStorage,
     ]) {
-      bloc.add(PlaceResource(kind));
+      bloc.add(PlaceResource(kind,
+          target: bloc.state.selected!, context: bloc.state.placementContext));
       await bloc.stream
           .firstWhere((state) => state.tiles[const GridPos(2, 3)] == kind);
     }
-    bloc.add(const PlaceResource(ResourceKind.cloudStorage));
+    bloc.add(PlaceResource(ResourceKind.cloudStorage,
+        target: bloc.state.selected!, context: bloc.state.placementContext));
     await disposeServiceLocator();
     expect(bloc.state.tiles, {const GridPos(2, 3): ResourceKind.cloudStorage});
     expect(repository.calls, isEmpty);

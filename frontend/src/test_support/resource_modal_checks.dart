@@ -61,8 +61,11 @@ Future<void> checkResourceModal(Node scene, IsomapGridBloc bloc,
   await click(Workspace3D.resourceCancel);
   const cells = [GridPos(3, 1), GridPos(1, 2), GridPos(2, 4), GridPos(4, 3)];
   for (var i = 0; i < 4; i++) {
+    final selected = bloc.stream.firstWhere((s) => s.selected == cells[i]);
     bloc.add(TileClicked(cells[i]));
-    bloc.add(PlaceResource(ResourceKind.values[i]));
+    await selected;
+    bloc.add(PlaceResource(ResourceKind.values[i],
+        target: bloc.state.selected!, context: bloc.state.placementContext));
     await _pause();
   }
   const target = GridPos(4, 4);
