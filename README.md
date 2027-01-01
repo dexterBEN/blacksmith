@@ -26,7 +26,7 @@ The main goals of this project are:
 
 ## 🎥 Preview (sample)
 
-https://github.com/user-attachments/assets/6a8570f7-8b87-4de8-8a9c-fb4c8ad4aaca
+https://github.com/user-attachments/assets/f135779e-c382-4421-b21f-3f3346d673c5
 
 ---
 
