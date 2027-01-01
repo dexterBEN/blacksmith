@@ -38,8 +38,10 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
       try {
         if (!(_deletionPending?.call() ?? false) &&
             event.resources.keys.every(state.contains)) {
-          emit(
-              state.copyWith(resources: event.resources, clearSelection: true));
+          emit(state.copyWith(
+              resources: event.resources,
+              clearSelection: true,
+              invalidatePlacement: true));
           accepted = true;
         }
       } on ArgumentError {
@@ -133,13 +135,27 @@ class IsomapGridBloc extends Bloc<IsomapGridEvent, IsomapGridState> {
     PlaceResource event,
     Emitter<IsomapGridState> emit,
   ) {
-    if (_deletionPending?.call() ?? false) return;
-    final selected = state.selected;
-    if (selected == null) return;
-    final previous = state.resources[selected];
-    if (previous?.kind == event.kind || previous?.id != null) return;
-    emit(state.copyWith(
-      tiles: {...state.tiles, selected: event.kind},
-    ));
+    // Re-delivery of the same command must not reinterpret a completed result.
+    if (event.completed.isCompleted) return;
+    var result = ResourcePlacementResult.rejected;
+    try {
+      if ((_deletionPending?.call() ?? false) ||
+          !state.contains(event.target) ||
+          state.selected != event.target ||
+          !identical(state.placementContext, event.context)) {
+        return;
+      }
+      final previous = state.resources[event.target];
+      if (previous?.kind == event.kind) {
+        result = ResourcePlacementResult.noOp;
+        return;
+      }
+      if (previous?.id != null) return;
+      emit(state.copyWith(tiles: {...state.tiles, event.target: event.kind}));
+      result = ResourcePlacementResult.applied;
+    } finally {
+      // Rejection/no-op need no state emission; this belongs to this command.
+      event.completed.complete(result);
+    }
   }
 }

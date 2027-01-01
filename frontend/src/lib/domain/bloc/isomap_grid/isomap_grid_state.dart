@@ -12,6 +12,10 @@ class IsomapGridState extends Equatable {
   final GridPos? selected;
   final Map<GridPos, PlacedResource> resources;
 
+  /// Opaque validity token for a captured placement intent. Selection changes
+  /// and complete context replacement revoke it, even if coordinates return.
+  final Object placementContext;
+
   /// Derived immutable kind projection consumed by the 3D presentation.
   late final Map<GridPos, ResourceKind> tiles = Map.unmodifiable(
       resources.map((position, resource) => MapEntry(position, resource.kind)));
@@ -20,9 +24,11 @@ class IsomapGridState extends Equatable {
     required this.rows,
     required this.cols,
     this.selected,
+    Object? placementContext,
     Map<GridPos, ResourceKind> tiles = const {},
     Map<GridPos, PlacedResource>? resources,
-  }) : resources = Map.unmodifiable(resources ??
+  })  : placementContext = placementContext ?? Object(),
+        resources = Map.unmodifiable(resources ??
             tiles.map((position, kind) =>
                 MapEntry(position, PlacedResource.local(kind)))) {
     if (resources != null && tiles.isNotEmpty) {
@@ -62,6 +68,7 @@ class IsomapGridState extends Equatable {
   IsomapGridState copyWith({
     GridPos? selected,
     bool clearSelection = false,
+    bool invalidatePlacement = false,
     Map<GridPos, ResourceKind>? tiles,
     Map<GridPos, PlacedResource>? resources,
   }) {
@@ -72,6 +79,11 @@ class IsomapGridState extends Equatable {
       rows: rows,
       cols: cols,
       selected: clearSelection ? null : (selected ?? this.selected),
+      placementContext: invalidatePlacement ||
+              (clearSelection && this.selected != null) ||
+              (selected != null && selected != this.selected)
+          ? Object()
+          : placementContext,
       resources: resources ??
           (tiles == null
               ? this.resources
@@ -89,5 +101,6 @@ class IsomapGridState extends Equatable {
         cols,
         selected,
         resources,
+        placementContext,
       ];
 }

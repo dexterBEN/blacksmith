@@ -69,4 +69,32 @@ void main() {
     expect(tiles[const GridPos(1, 2)], 'replacement');
     expect(tiles[const GridPos(2, 1)], 'second');
   });
+
+  test('placement context changes on selection changes, including return', () {
+    const a = GridPos(1, 1), b = GridPos(2, 2);
+    final first = IsomapGridState.initial().copyWith(selected: a);
+    final same = first.copyWith(selected: a);
+    final away = first.copyWith(selected: b);
+    final back = away.copyWith(selected: a);
+    expect(identical(same.placementContext, first.placementContext), isTrue);
+    expect(identical(away.placementContext, first.placementContext), isFalse);
+    expect(identical(back.placementContext, first.placementContext), isFalse);
+    expect(back.selected, first.selected);
+  });
+
+  test('resource projection preserves context; clear and replacement revoke it',
+      () {
+    const a = GridPos(1, 1);
+    final first = IsomapGridState.initial().copyWith(selected: a);
+    final placed = first.copyWith(tiles: {a: ResourceKind.computeEngine});
+    expect(identical(placed.placementContext, first.placementContext), isTrue);
+    expect(
+        identical(first.copyWith(clearSelection: true).placementContext,
+            first.placementContext),
+        isFalse);
+    final replaced = first.copyWith(invalidatePlacement: true);
+    expect(replaced, isNot(first));
+    expect(replaced.resources, first.resources);
+    expect(replaced.selected, first.selected);
+  });
 }

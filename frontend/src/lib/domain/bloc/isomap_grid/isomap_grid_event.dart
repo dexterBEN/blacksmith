@@ -29,13 +29,18 @@ class ClearTileSelection extends IsomapGridEvent {
   const ClearTileSelection();
 }
 
-/// A semantic palette choice, independent of its Godot texture.
+enum ResourcePlacementResult { applied, noOp, rejected }
+
+/// A choice bound to the target/context captured when the palette was opened.
 class PlaceResource extends IsomapGridEvent {
   final ResourceKind kind;
-  const PlaceResource(this.kind);
+  final GridPos target;
+  final Object context;
+  final completed = Completer<ResourcePlacementResult>();
+  PlaceResource(this.kind, {required this.target, required this.context});
 
   @override
-  List<Object?> get props => [kind];
+  List<Object?> get props => [kind, target, context];
 }
 
 /// Sent only after the user approved discarding placements and the API created

@@ -288,7 +288,8 @@ void main() {
       await cubit.submit();
       grid.add(const TileClicked(GridPos(2, 3)));
       await settle();
-      grid.add(const PlaceResource(ResourceKind.computeEngine));
+      grid.add(PlaceResource(ResourceKind.computeEngine,
+          target: grid.state.selected!, context: grid.state.placementContext));
       await settle();
       final old = cubit.state.active;
       final snapshot = grid.state;

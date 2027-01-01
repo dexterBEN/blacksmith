@@ -77,7 +77,8 @@ void main() {
     addTearDown(grid.close);
     grid.add(const TileClicked(GridPos(1, 1)));
     await grid.stream.firstWhere((s) => s.selected != null);
-    grid.add(const PlaceResource(ResourceKind.cloudStorage));
+    grid.add(PlaceResource(ResourceKind.cloudStorage,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await grid.stream.firstWhere((s) => s.resources.isNotEmpty);
     final before = grid.state;
     final invalid = RestoreDesignResources.resources({

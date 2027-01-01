@@ -65,7 +65,8 @@ Future<Node> check3DPlacement(SceneTree tree, IsomapGridBloc bloc,
           'Isolated preview cannot configure without an active Design.');
       // Explicit legacy fixture for rendering checks; configured UI is tested
       // through the production bootstrap and real API by --persistence.
-      bloc.add(const PlaceResource(ResourceKind.cloudStorage));
+      bloc.add(PlaceResource(ResourceKind.cloudStorage,
+          target: bloc.state.selected!, context: bloc.state.placementContext));
       await _pause();
     } else {
       _check(!button.isDisabled(), 'Selected tile enables local placement.');

@@ -125,7 +125,8 @@ void main() {
   Future<void> place([ResourceKind kind = ResourceKind.cloudStorage]) async {
     grid.add(const TileClicked(pos));
     await settle();
-    grid.add(PlaceResource(kind));
+    grid.add(PlaceResource(kind,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await settle();
   }
 
@@ -295,7 +296,8 @@ void main() {
     await place();
     grid.add(const TileClicked(GridPos(0, 0)));
     await settle();
-    grid.add(const PlaceResource(ResourceKind.cloudStorage));
+    grid.add(PlaceResource(ResourceKind.cloudStorage,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await settle();
     expect(cubit.state.canSave, true);
     expect(grid.state.resources, hasLength(2));
@@ -379,7 +381,8 @@ void main() {
       [ResourceKind kind = ResourceKind.cloudStorage]) async {
     grid.add(TileClicked(p));
     await settle();
-    grid.add(PlaceResource(kind));
+    grid.add(PlaceResource(kind,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await settle();
   }
 

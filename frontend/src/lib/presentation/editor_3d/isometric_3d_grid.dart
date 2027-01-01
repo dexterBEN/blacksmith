@@ -63,7 +63,7 @@ class Isometric3DGrid extends Node3D {
     _gridRenderer!.configure(layout: layout);
     _resourceRenderer!.configure(layout: layout);
     _palette = getNodeT<ResourcePalette3D>(Workspace3D.resourceOverlay)!;
-    _palette!.configure(onChosen: (kind, target) async {
+    _palette!.configure(onChosen: (kind, target, context) async {
       final bloc = _bloc;
       if (!_active ||
           !_hasActiveDesign ||
@@ -86,20 +86,12 @@ class Isometric3DGrid extends Node3D {
               cubit.state.error ?? cubit.state.persistenceMessage);
         }
       } else {
-        final alreadyPlaced = bloc.state.tiles[target] == kind;
-        final applied = alreadyPlaced
-            ? null
-            : bloc.stream
-                .firstWhere((state) =>
-                    state.selected != target || state.tiles[target] == kind)
-                .timeout(const Duration(seconds: 10));
-        bloc.add(PlaceResource(kind));
-        if (applied != null) {
-          final result = await applied;
-          if (result.selected != target || result.tiles[target] != kind) {
-            throw const ResourcePickerFailure(
-                'Placement was not applied to the selected tile.');
-          }
+        final command = PlaceResource(kind, target: target, context: context);
+        bloc.add(command);
+        final result = await command.completed.future;
+        if (result == ResourcePlacementResult.rejected) {
+          throw const ResourcePickerFailure(
+              'Placement was not applied to the selected tile.');
         }
       }
     }, onPlaced: () {

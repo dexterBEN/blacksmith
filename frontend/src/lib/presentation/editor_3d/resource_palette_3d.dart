@@ -31,7 +31,8 @@ class ResourcePalette3D extends Control {
   bool _projecting = false, _resizing = false, _reconcileQueued = false;
   int _generation = 0, _session = 0, _boundGeneration = -1, _signalDepth = 0;
   int? _deliveredSession;
-  Future<void> Function(ResourceKind, GridPos)? _onChosen;
+  Object? _placementContext;
+  Future<void> Function(ResourceKind, GridPos, Object)? _onChosen;
   void Function()? _onPlaced, _onDismissRequested;
   late Label _guidance, _feedback;
   late Button _confirm, _close, _cancel;
@@ -47,7 +48,7 @@ class ResourcePalette3D extends Control {
   /// Explicit ownership transfer, including for a retained instance's re-entry.
   /// Configuration lifetime is independent of each open/close draft session.
   void configure({
-    required Future<void> Function(ResourceKind, GridPos) onChosen,
+    required Future<void> Function(ResourceKind, GridPos, Object) onChosen,
     required void Function() onPlaced,
     required void Function() onDismissRequested,
   }) {
@@ -148,6 +149,7 @@ class ResourcePalette3D extends Control {
     if (!_present) return;
     _session++;
     _deliveredSession = null;
+    _placementContext = _state.placementContext;
     _draft.open(_state.selected);
     _project();
   }
@@ -155,6 +157,7 @@ class ResourcePalette3D extends Control {
   void close() {
     _session++;
     _deliveredSession = null;
+    _placementContext = null;
     _draft.close();
   }
 
@@ -199,9 +202,12 @@ class ResourcePalette3D extends Control {
     }
     final generation = _generation, session = _session;
     final chosen = _onChosen!, placed = _onPlaced!;
+    final context = _placementContext!;
     bool current() =>
         _present && generation == _generation && session == _session;
-    final result = _draft.confirm(eligible: _eligible, place: chosen);
+    final result = _draft.confirm(
+        eligible: _eligible,
+        place: (kind, target) => chosen(kind, target, context));
     // The callback can synchronously close/reconfigure/remove this instance.
     if (current()) _project();
     final success = await result;
@@ -223,7 +229,8 @@ class ResourcePalette3D extends Control {
     _state = state;
     _blocked = blocked;
     _canConfigure = canConfigure;
-    _draft.observe(state.selected);
+    _draft.observe(state.selected,
+        contextChanged: !identical(_placementContext, state.placementContext));
     _project();
   }
 

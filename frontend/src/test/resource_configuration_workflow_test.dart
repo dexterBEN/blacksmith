@@ -354,7 +354,8 @@ void main() {
     resources.pending = Completer<void>();
     final saving = cubit.saveResourceConfiguration();
     await settle();
-    grid.add(const PlaceResource(ResourceKind.computeEngine));
+    grid.add(PlaceResource(ResourceKind.computeEngine,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await settle();
     resources.pending!.complete();
     await saving;
@@ -366,7 +367,8 @@ void main() {
       'a saved configuration does not mark unrelated unsaved placements as saved',
       () async {
     await create();
-    grid.add(const PlaceResource(ResourceKind.cloudStorage));
+    grid.add(PlaceResource(ResourceKind.cloudStorage,
+        target: grid.state.selected!, context: grid.state.placementContext));
     await settle();
     grid.add(const TileClicked(other));
     await settle();

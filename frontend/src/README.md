@@ -139,6 +139,20 @@ The active ID/name live in a shared `DesignCubit`, separate from `IsomapGridBloc
 They survive scene reloads but not application restarts. New Design only creates
 the Design; explicit Save/Open handles supported resource persistence as described below.
 
+Local placement commands capture their target and the grid's opaque
+`placementContext` when Resources opens. `PlaceResource` requires both values;
+callers must not refresh the context at confirmation time. Selection changes,
+clearing selection, resets and successful snapshot restoration revoke an older
+intent, including selection away and back to the same coordinates. Resource-only
+updates and repeated selection of the same tile preserve that context.
+The BLoC validates the intent when handling it and completes that command with
+`ResourcePlacementResult.applied`, `noOp` or `rejected`. A valid same-kind choice
+uses the same validation and acknowledgement; it preserves resource identity.
+The palette awaits this result rather than inferring success from a grid-stream
+transition. A completed placement remains successful if selection changes later.
+Closing/detaching a view revokes UI callbacks, not already-dispatched business
+work. Cloud Storage keeps its separate captured-target configuration workflow.
+
 From the repository root, with the same native prerequisites as the other tests:
 
 ```bash

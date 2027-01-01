@@ -200,7 +200,9 @@ void afterStartup() {
             di.sl<DesignCubit>().cancelResourceConfiguration();
             await _pause();
           }
-          bloc.add(const PlaceResource(ResourceKind.cloudStorage));
+          bloc.add(PlaceResource(ResourceKind.cloudStorage,
+              target: bloc.state.selected!,
+              context: bloc.state.placementContext));
           await _pause();
         } else {
           await _click(scene, button.getGlobalRect().getCenter());
