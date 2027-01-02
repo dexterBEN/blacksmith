@@ -11,7 +11,7 @@ using Google.Cloud.Storage.V1;
 namespace Providers.GoogleCloud;
 
 /// ADC is lazy: metadata CRUD and disabled deployment never read credentials.
-public class GoogleCloudStorageService : ICloudStorageService, ICloudBucketProvisioner, ICloudBucketDeleter
+public class GoogleCloudStorageService : ICloudStorageService, ICloudBucketProvisioner, ICloudBucketDeleter, ICloudBucketVerifier
 {
     private readonly Lazy<GoogleCredential> _credential = new(() => GoogleCredential.GetApplicationDefault()
         .CreateScoped("https://www.googleapis.com/auth/cloud-platform"));
@@ -43,6 +43,26 @@ public class GoogleCloudStorageService : ICloudStorageService, ICloudBucketProvi
         ExecuteAsync(target, marker, create: true, ct);
     public Task<CloudBucketResult> InspectAsync(CloudBucketTarget target, string marker, CancellationToken ct) =>
         ExecuteAsync(target, marker, create: false, ct);
+
+    // Strict data-plane verification shares ownership checks, without lifecycle recovery's project-wide absence fallback.
+    public async Task<CloudBucketResult> VerifyAsync(CloudBucketTarget target, string ownershipMarker, CancellationToken ct)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var project = await (_projectResolver is null ? ResolveProjectNumberAsync(target.ProjectId, ct) : _projectResolver(target.ProjectId, ct));
+            if (project is null) return new("unknown", "project_identity_unverified");
+            var bucket = await FindBucketAsync(target.BucketName, ct);
+            ct.ThrowIfCancellationRequested();
+            if (bucket is null) return new("failed", "bucket_not_found");
+            if (bucket.Metageneration is null or <= 0) return new("failed", "remote_identity_unverified");
+            return Verify(bucket, target, ownershipMarker, project);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (GoogleApiException error) when (error.HttpStatusCode == HttpStatusCode.Forbidden)
+        { return new("failed", "provider_access_denied"); }
+        catch (Exception) { return new("unknown", "provider_unavailable"); }
+    }
 
     private async Task<CloudBucketResult> ExecuteAsync(CloudBucketTarget target, string marker, bool create, CancellationToken ct)
     {
