@@ -143,11 +143,11 @@ public sealed class StorageObjectPolicyTests
     }
 
     [Fact]
-    public async Task Default_opt_out_and_no_production_object_or_diagnostic_routes()
+    public async Task Default_opt_out_blocks_listing_and_no_production_diagnostic_route_exists()
     {
         using var factory = new WebApplicationFactory<Program>(); using var client = factory.CreateClient();
-        foreach (var path in new[] { "/resources/" + Guid.NewGuid() + "/objects", "/__tests/object-access/" + Guid.NewGuid() })
-            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/resources/" + Guid.NewGuid() + "/objects")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/__tests/object-access/" + Guid.NewGuid())).StatusCode);
         Assert.False(factory.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorageObjectAccessOptions>>().Value.Enabled);
     }
 

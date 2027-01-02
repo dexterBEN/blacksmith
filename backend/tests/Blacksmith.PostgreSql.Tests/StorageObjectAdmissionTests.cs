@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Blacksmith.Application.DTOs;
 using Blacksmith.Application.Exceptions;
 using Blacksmith.Application.Interfaces;
 using Blacksmith.Application.Services;
@@ -20,6 +21,7 @@ public sealed class StorageObjectAdmissionTests : PostgreSqlTestDatabase
 {
     private readonly ObjectAccessFixture _fixture = new();
     private readonly RecordingBucketProvider _cloud = new();
+    private readonly RecordingObjectLister _objects = new();
     private Guid Id => _fixture.Resource.Id;
     private static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     private async Task Seed()
@@ -35,6 +37,7 @@ public sealed class StorageObjectAdmissionTests : PostgreSqlTestDatabase
                 services.RemoveAll<StorageObjectAccessLimits>(); services.AddSingleton(limits);
                 services.RemoveAll<IStorageObjectAccessPolicy>(); services.AddSingleton<IStorageObjectAccessPolicy>(_fixture);
                 services.RemoveAll<ICloudBucketVerifier>(); services.AddSingleton<ICloudBucketVerifier>(_fixture);
+                services.RemoveAll<ICloudStorageObjectLister>(); services.AddSingleton<ICloudStorageObjectLister>(_objects);
                 services.RemoveAll<IStorageObjectAdmission>();
                 services.AddSingleton<IStorageObjectAdmission>(_ => new NpgsqlStorageObjectAdmission(ConnectionString, limits,
                     NullLogger<NpgsqlStorageObjectAdmission>.Instance));
@@ -90,6 +93,75 @@ public sealed class StorageObjectAdmissionTests : PostgreSqlTestDatabase
         SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
         WHERE a.datname=current_database() AND a.application_name LIKE 'Blacksmith.ObjectAccess.%' AND l.locktype='advisory'
         """));
+
+    private async Task<StorageObjectPage> List(WebApplicationFactory<CloudServices.Api.DeploymentPolicy> host, CancellationToken ct = default)
+    {
+        using var scope = host.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IStorageObjectListing>().ListAsync(Id, new(), ct);
+    }
+
+    private async Task<string[]> Snapshot()
+    {
+        await using var db = CreateContext();
+        var tables = db.Model.GetEntityTypes().Select(t => t.GetTableName()!).Distinct().Order().ToArray();
+        var state = new List<string>();
+        foreach (var table in tables)
+            state.Add(await Scalar<string>($"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]')::text FROM \"{table}\" t"));
+        return state.ToArray();
+    }
+
+    [PostgreSqlFact]
+    public async Task Listing_holds_the_shared_lease_through_provider_completion_before_deployment() => await ListingBlocksLifecycle(false);
+    [PostgreSqlFact]
+    public async Task Listing_holds_the_shared_lease_through_provider_completion_before_deletion() => await ListingBlocksLifecycle(true);
+    private async Task ListingBlocksLifecycle(bool deleting)
+    {
+        await Seed(); await using var host = Host(); var entered = Gate(); var release = Gate(); var finished = Gate();
+        var before = await Snapshot();
+        _objects.BeforeReturn = async ct => {
+            entered.SetResult();
+            try { await release.Task.WaitAsync(ct); }
+            finally { finished.SetResult(); }
+        };
+        var listing = List(host);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1L, await Scalar<long>("SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE a.datname=current_database() AND a.application_name LIKE 'Blacksmith.ObjectAccess.%' AND l.locktype='advisory' AND l.granted"));
+        Assert.Equal(before, await Snapshot()); // Actual listing path has made no application-table changes.
+        var lifecycle = Lifecycle(host, deleting);
+        try
+        {
+            await WaitForLockWait("pg_advisory_xact_lock");
+            Assert.False(lifecycle.IsCompleted); Assert.False(finished.Task.IsCompleted);
+            Assert.Equal(0, _cloud.Creates); Assert.Equal(0, _cloud.Deletes);
+        }
+        finally { release.TrySetResult(); }
+        Assert.Empty((await listing).Objects); Assert.True(finished.Task.IsCompleted);
+        await lifecycle.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(1, deleting ? _cloud.Deletes : _cloud.Creates); await AssertNoObjectLocks();
+    }
+
+    [PostgreSqlFact]
+    public async Task Cancelled_listing_releases_the_lease_and_preserves_database_state() => await ListingFailure(true);
+    [PostgreSqlFact]
+    public async Task Failed_listing_releases_the_lease_and_preserves_database_state() => await ListingFailure(false);
+    private async Task ListingFailure(bool cancel)
+    {
+        await Seed(); await using var host = Host(); var entered = Gate(); var release = Gate();
+        var before = await Snapshot(); using var cancellation = new CancellationTokenSource();
+        _objects.BeforeReturn = async ct => {
+            entered.SetResult(); await release.Task.WaitAsync(ct);
+            throw new ResourceConflictException("provider_unavailable", "Safe listing failure.", 503);
+        };
+        var listing = List(host, cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (cancel) cancellation.Cancel(); else release.SetResult();
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listing);
+        else Assert.Equal("provider_unavailable", (await Assert.ThrowsAsync<ResourceConflictException>(() => listing)).Code);
+        await AssertNoObjectLocks(); Assert.Equal(before, await Snapshot());
+        _objects.BeforeReturn = null;
+        Assert.Empty((await List(host)).Objects); await AssertNoObjectLocks(); Assert.Equal(before, await Snapshot());
+        Assert.Equal(0, _cloud.Creates); Assert.Equal(0, _cloud.Deletes);
+    }
 
     [PostgreSqlFact]
     public async Task Shared_operation_blocks_actual_deployment_admission_until_callback_finishes()

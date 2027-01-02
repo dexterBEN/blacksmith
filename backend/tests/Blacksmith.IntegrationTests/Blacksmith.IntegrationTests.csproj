@@ -19,6 +19,7 @@
   <ItemGroup>
     <Compile Include="../Support/DeploymentApiFactory.cs" Link="DeploymentApiFactory.cs" />
     <Compile Include="../Support/ObjectAccessFixture.cs" Link="ObjectAccessFixture.cs" />
+    <Compile Include="../Support/RecordingObjectLister.cs" Link="RecordingObjectLister.cs" />
     <ProjectReference Include="../../src/CloudServices.Api/CloudServices.Api.csproj" />
   </ItemGroup>
 </Project>

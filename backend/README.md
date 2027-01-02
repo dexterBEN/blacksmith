@@ -13,6 +13,7 @@ EF Core/Npgsql and PostgreSQL, with explicit Google Cloud Storage operations.
 - [Resource configuration](#resource-configuration)
 - [Cloud Storage lifecycle](#cloud-storage-lifecycle)
 - [Cloud Storage object-access foundation](#cloud-storage-object-access-foundation)
+- [Cloud Storage object listing](#cloud-storage-object-listing)
 - [Local development and database migrations](#local-development-and-database-migrations)
 - [Testing](#testing)
 - [Current limitations](#current-limitations)
@@ -652,9 +653,10 @@ provider-controlled; this API does not override them or recursively empty bucket
 
 ## Cloud Storage object-access foundation
 
-Issue #124 adds an **internal prerequisite only**. There are no object listing,
-upload, download or deletion routes, no production diagnostic endpoint, and no
-frontend integration yet. Object content/listings are not stored in PostgreSQL.
+Issue #124 establishes the shared access boundary. Issue #126 adds the read-only
+object listing route described below. There are no object upload, download or
+deletion routes, production diagnostic endpoint or frontend integration yet.
+Object content/listings are not stored in PostgreSQL.
 
 `IStorageObjectAccess.ExecuteAsync` owns the full admitted operation: request policy
 → shared session lease → fresh aggregate eligibility → approved frozen project
@@ -754,6 +756,119 @@ administrators are outside these locks. This is no distributed transaction or
 exactly-once/crash-proof mutation guarantee. Reassess those limits before enabling
 upload/deletion. Credential-remediation issue #4 must be checked independently;
 this foundation requires no real GCP credentials or IAM changes for its tests.
+
+## Cloud Storage object listing
+
+```http
+GET /resources/{resourceId}/objects?prefix=documents%2F&pageSize=50&pageToken={opaqueToken}
+```
+
+`resourceId` is a Blacksmith GUID. Every request, including continuation requests,
+must pass the [object-access policy and eligibility checks](#cloud-storage-object-access-foundation).
+Access remains **disabled by default**, Development-only, restricted to the reviewed
+local network/Host/Origin configuration, deployment enablement and approved project.
+This is not a production user/Design authorization mechanism. A current successful
+managed deployment and live bucket verification are required. No separate consent
+header is needed for this read-only operation.
+
+| Parameter | Contract |
+| --- | --- |
+| `prefix` | Optional exact object-name prefix; omitted/empty is equivalent. Maximum 1024 UTF-8 bytes, valid Unicode, no CR/LF. No trimming, case folding, path interpretation or Unicode normalization. |
+| `pageSize` | Optional decimal integer, default 50, range 1–200. Omitted and explicit 50 are equivalent. |
+| `pageToken` | Optional opaque Blacksmith token from the preceding response. Empty tokens are invalid. Maximum 8192 base64url characters. |
+
+Only these parameters are accepted, once each (case-insensitive parameter names).
+Malformed percent/UTF-8 encoding, repeated/unknown parameters, invalid ranges and
+excessive lengths return 400. Percent-encode literal `+`, `%`, `#`, `?`, spaces,
+slashes and Unicode as appropriate: for example, use `%2B` for a literal plus;
+form-style `+` means a space. ASP.NET decodes the query once; `%252F` is the exact
+prefix `%2F`, not `/`. Names are returned exactly as reported by GCS.
+
+The encoded query is limited to **12 KiB**, with Kestrel's request-line limit set
+to **16 KiB** to accommodate maximum supported prefixes plus protected cursors
+and the resource path. Reverse proxies must allow this request-line/query size;
+a lower upstream limit can reject a request before the controller. Requests beyond
+Kestrel/proxy limits may have a transport-generated error rather than the application
+error envelope. Values are never truncated. Provider cursors are limited internally
+to 4096 UTF-8 bytes; if protection would exceed the public token budget, listing
+fails with 503 instead of returning an unusable cursor.
+
+Example response (illustrative):
+
+```json
+{
+  "objects": [
+    {
+      "name": "documents/report.pdf",
+      "sizeBytes": 15240,
+      "contentType": "application/pdf",
+      "updatedAt": "2027-01-02T12:00:00+00:00",
+      "generation": "1730000000000001"
+    }
+  ],
+  "nextPageToken": null
+}
+```
+
+`objects` is always an array, including for an empty bucket/page. Sizes are
+nonnegative byte counts; generations are authoritative positive decimal **strings**
+to preserve precision. Content type and update timestamp can be null; timestamps
+are UTC ISO 8601. Incomplete generation/size metadata is a sanitized provider failure,
+not fabricated data or an empty success.
+
+The adapter consumes **one natural GCS page** through `AsRawResponses()` and one
+awaited `MoveNextAsync`, then disposes the iterator within the admitted callback.
+It explicitly requests `Versions = false` and `SoftDeletedOnly = false`, without
+delimiter/folder grouping, custom sorting, total counts or object-content reads.
+Provider order is retained. Short **or empty** pages may still carry a next token;
+use `nextPageToken`, not the item count, to determine completion. Pagination is
+**not a snapshot**: concurrent external object changes can affect subsequent pages.
+
+Tokens use ASP.NET Core Data Protection (`Blacksmith` application name, dedicated
+`Blacksmith.StorageObjectListing` / `v1.live` purpose) and expire after **15 minutes**.
+An authenticated payload contains the raw provider cursor, expiry/version and a
+standard SHA-256 digest of the complete effective context: resource/Design,
+deployment/revision, provider, project, bucket/location, verified project number,
+bucket ID/metageneration, exact prefix, page size and fixed live-listing version.
+Data Protection supplies integrity/confidentiality; no custom encryption is used.
+Tokens are not access credentials and are never sent to GCS unchanged.
+
+Each continuation is validated against the freshly admitted target **before object
+listing** (required live bucket verification can already have occurred). A different
+revision/deployment, bucket identity/metageneration, prefix or page size requires a
+new listing. Invalid, tampered, expired or incompatible tokens return the same safe
+400 `invalid_page_token`; the provider's raw cursor and SDK messages are not exposed.
+
+No custom key store or key-management service is configured. Framework default
+key discovery is retained: on the current Linux SDK container with a user profile,
+keys normally reside in `/root/.aspnet/DataProtection-Keys`. The repository does not
+mount that directory. A process restart can retain tokens while that same key ring
+survives; container recreation, an unavailable profile/in-memory fallback, key loss,
+or an instance with different keys invalidates outstanding tokens. Linux default
+file keys are not automatically encrypted at rest; restrict access to the API's
+operating-system identity. This MVP supports a single backend instance. Multiple
+instances require an explicitly configured, shared and appropriately secured key
+ring and identical application name/purpose; this PR does not provision one. See
+[Microsoft's key persistence guidance](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/default-settings).
+
+Errors use the existing `{ "code": "...", "error": "..." }` envelope:
+
+| Status | Cases |
+| --- | --- |
+| 400 | `invalid_object_listing` (query), `invalid_page_token` (including a provider-rejected continuation). |
+| 403 | Existing local/project policy denial, `provider_access_denied`. |
+| 404 | `resource_not_found`, `bucket_not_found` (including disappearance after verification). |
+| 409 | Existing `resource_not_eligible` and lifecycle restrictions. |
+| 503 | Existing access busy/timeout/lost-lease errors, transient DB/provider failure; provider throttling uses existing `provider_unavailable`. |
+
+A provider 400 **without a continuation cursor** is a backend/provider integration
+failure (503), not blamed on a client cursor. Client disconnect cancellation
+propagates. Success is returned only after all provider work, response construction
+and confirmed lease release. Listing does not advance revisions, write receipts,
+modify configuration or mutate buckets/objects. No names, cursors or provider
+exceptions are logged by this feature. Existing ASP.NET log defaults suppress
+informational request URLs; retain that restriction when configuring access logs
+or reverse proxies, since queries contain potentially sensitive prefixes/cursors.
 
 ## Local development and database migrations
 

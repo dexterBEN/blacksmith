@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Support/ObjectAccessFixture.cs" Link="ObjectAccessFixture.cs" />
+    <Compile Include="../Support/RecordingObjectLister.cs" Link="RecordingObjectLister.cs" />
     <ProjectReference Include="../../src/Blacksmith.Application/Blacksmith.Application.csproj" />
   </ItemGroup>
 </Project>
