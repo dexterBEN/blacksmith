@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using CloudServices.Core;
 using Providers.GoogleCloud;
 using Blacksmith.Application.Interfaces;
@@ -10,10 +11,14 @@ using CloudServices.Api;
 var builder = WebApplication.CreateBuilder(args);
 Program.MapBlacksmithEnvironment(builder.Configuration, args);
 
+// Bounded listing cursors and encoded 1024-byte prefixes must fit the HTTP request line.
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestLineSize =
+    Blacksmith.Application.Validation.StorageObjectListingValidation.MaxRequestLineBytes);
+
 // Add services to the container.
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options => options.OperationFilter<CloudServices.Api.Controllers.StorageObjectsOpenApi>());
 
 // CORS
 builder.Services.AddCors(options =>
@@ -44,6 +49,11 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IStorageObjectAccessPolicy, StorageObjectAccessPolicy>();
 builder.Services.AddScoped<IStorageObjectAccess, StorageObjectAccess>();
 builder.Services.AddScoped<ICloudBucketVerifier>(_ => new GoogleCloudStorageService());
+builder.Services.AddDataProtection().SetApplicationName("Blacksmith");
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IStorageObjectCursor, StorageObjectCursor>();
+builder.Services.AddScoped<IStorageObjectListing, StorageObjectListing>();
+builder.Services.AddScoped<ICloudStorageObjectLister>(_ => new GoogleCloudStorageService());
 
 var cs = builder.Configuration.GetConnectionString("BlacksmithDb");
 builder.Services.AddBlacksmithInfrastructure(cs);

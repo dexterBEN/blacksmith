@@ -11,7 +11,7 @@ using Google.Cloud.Storage.V1;
 namespace Providers.GoogleCloud;
 
 /// ADC is lazy: metadata CRUD and disabled deployment never read credentials.
-public class GoogleCloudStorageService : ICloudStorageService, ICloudBucketProvisioner, ICloudBucketDeleter, ICloudBucketVerifier
+public partial class GoogleCloudStorageService : ICloudStorageService, ICloudBucketProvisioner, ICloudBucketDeleter, ICloudBucketVerifier, ICloudStorageObjectLister
 {
     private readonly Lazy<GoogleCredential> _credential = new(() => GoogleCredential.GetApplicationDefault()
         .CreateScoped("https://www.googleapis.com/auth/cloud-platform"));
