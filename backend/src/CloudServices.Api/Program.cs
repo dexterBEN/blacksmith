@@ -34,6 +34,16 @@ builder.Services.AddSingleton<IDeploymentTargetPolicy>(services => services.GetR
 builder.Services.AddScoped<IStorageDeploymentService, StorageDeploymentService>();
 builder.Services.AddScoped<ICloudBucketDeleter>(_ => new GoogleCloudStorageService());
 builder.Services.AddScoped<IStorageDeletionService, StorageDeletionService>();
+StorageObjectAccessOptions.Register(builder.Services);
+builder.Services.AddSingleton(services => {
+    var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorageObjectAccessOptions>>().Value;
+    return new StorageObjectAccessLimits(options.MaxConcurrentOperations,
+        TimeSpan.FromSeconds(options.AdmissionTimeoutSeconds), TimeSpan.FromSeconds(options.OperationTimeoutSeconds));
+});
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<IStorageObjectAccessPolicy, StorageObjectAccessPolicy>();
+builder.Services.AddScoped<IStorageObjectAccess, StorageObjectAccess>();
+builder.Services.AddScoped<ICloudBucketVerifier>(_ => new GoogleCloudStorageService());
 
 var cs = builder.Configuration.GetConnectionString("BlacksmithDb");
 builder.Services.AddBlacksmithInfrastructure(cs);

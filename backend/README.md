@@ -12,6 +12,7 @@ EF Core/Npgsql and PostgreSQL, with explicit Google Cloud Storage operations.
 - [HTTP API reference](#http-api-reference)
 - [Resource configuration](#resource-configuration)
 - [Cloud Storage lifecycle](#cloud-storage-lifecycle)
+- [Cloud Storage object-access foundation](#cloud-storage-object-access-foundation)
 - [Local development and database migrations](#local-development-and-database-migrations)
 - [Testing](#testing)
 - [Current limitations](#current-limitations)
@@ -648,6 +649,111 @@ another delete. Receipt/attempt retention enables recovery and application-level
 UUID resurrection protection after Resource/Design removal. Do not purge these
 records as an ordinary cleanup step. Retention/soft-delete and billing remain
 provider-controlled; this API does not override them or recursively empty buckets.
+
+## Cloud Storage object-access foundation
+
+Issue #124 adds an **internal prerequisite only**. There are no object listing,
+upload, download or deletion routes, no production diagnostic endpoint, and no
+frontend integration yet. Object content/listings are not stored in PostgreSQL.
+
+`IStorageObjectAccess.ExecuteAsync` owns the full admitted operation: request policy
+→ shared session lease → fresh aggregate eligibility → approved frozen project
+→ read-only live bucket verification → awaited callback → confirmed unlock.
+The callback receives an immutable `StorageObjectTarget` without the private
+ownership marker or credentials. It must honor its cancellation token and finish
+all I/O before returning; never return a deferred stream/task or invoke a bucket
+lifecycle command from inside the callback. Future HTTP streaming must execute
+inside this boundary, not after returning an action result that has lost its lease.
+
+Object access is disabled by default. An example **operator-reviewed local-only**
+configuration, supplied through normal ASP.NET configuration (or equivalent
+`CloudStorageObjectAccess__...` environment variables), is:
+
+```json
+{
+  "CloudStorageObjectAccess": {
+    "Enabled": true,
+    "Exposure": "HostLoopback",
+    "AllowedHosts": ["localhost", "127.0.0.1", "[::1]"],
+    "AllowedOrigins": [],
+    "MaxConcurrentOperations": 4,
+    "AdmissionTimeoutSeconds": 5,
+    "OperationTimeoutSeconds": 30
+  }
+}
+```
+
+This also requires **Development**, existing deployment enablement and approval
+of the server-resolved project. The dependency on deployment enablement is
+intentional; existing lifecycle consent/project rules are unchanged. Invalid
+options fail host startup. Supported bounds are 1–16 concurrent operations, 1–30
+seconds admission and 1–300 seconds execution. These are foundation defaults,
+not reviewed limits for future uploads/downloads. Allowlist configuration replaces
+defaults rather than appending to them.
+
+`HostLoopback` is an operator acknowledgement of actual loopback-only **host**
+publication. Verify the listening socket/port forwarding before enabling:
+`ss -ltn 'sport = :5100'`. VS Code's checked-in devcontainer configuration forwards
+to host localhost; Compose publishes DB/pgAdmin on loopback by default and does
+not publish the API. Kestrel may listen on `0.0.0.0` inside the container; that
+does not prove or disprove host-side isolation. Never infer trust from a container
+remote address or untrusted forwarded headers. For an explicitly reviewed isolated
+development network use `Exposure = "IsolatedDevelopmentNetwork"` and exact
+`AllowedHosts` for that topology. The option cannot inspect firewalls or certify
+network isolation automatically. Do not enable on a public/shared network.
+
+Browser requests carrying `Origin` are denied by default. Explicit entries, when
+needed, must be exact canonical HTTP(S) origins without path, user information,
+wildcards or trailing slash. Malformed/duplicate origins and unapproved hosts are
+denied by the application boundary before provider access. Global permissive CORS
+does not bypass that check. Requests without `Origin` rely on the trusted network
+boundary; origins and host allowlists are **not authentication**. Full user and
+Design authorization is required before any untrusted/shared deployment.
+
+Eligibility requires the successful verified deployment for the **current Resource
+revision**, supported type/classification/configuration and consistent frozen
+history/remote observations. Any deletion receipt or unresolved deployment blocks
+access. A rename, position or configuration edit advancing the revision can block
+access until that revision is successfully deployed/verified; no fallback to an
+older success or latest-by-timestamp DTO is performed. Live verification uses the
+independently resolved project, managed labels/private marker and existing required
+bucket settings, with no create/adopt/relabel/delete or project-wide absence scan.
+Bucket ID/name and metageneration are not immutable incarnation identifiers.
+
+Admission uses the unchanged resource-key convention of existing exclusive
+`pg_advisory_xact_lock` lifecycle transactions. A dedicated pooled connection holds
+`pg_advisory_lock_shared` through verification and callback execution, with no SQL
+transaction held across cloud I/O. The singleton per API host bounds admission
+slots and its separate pool to `MaxConcurrentOperations`; it does not consume the
+EF/lifecycle connection pool. Limits are **per API host**, not a distributed global
+quota: budget up to N extra connections per host in PostgreSQL, in addition to
+ordinary traffic. Multiple admitted readers may coexist. Lifecycle admission on
+that resource waits for release under its existing request/command bounds.
+An expired lifecycle lock wait returns controlled 503 `resource_lifecycle_busy`
+and disposes the unadmitted transaction, without dispatching cloud work. Existing
+command timeouts and cancellation behavior are retained; no automatic retry is added.
+This requires direct PostgreSQL or session-affine proxying; transaction-pooling
+proxies cannot preserve this session-lock guarantee and are unsupported here.
+
+Independent three-second cleanup confirms unlock before pool return; uncertain
+sessions clear their dedicated connection-string pool and are discarded. Active
+sessions in that pool close when returned, not during another admitted callback.
+A one-second read-only heartbeat detects known connection loss and cancels the
+operation. Errors are sanitized; request cancellation propagates, admission timeout
+returns 503 `object_access_busy`, execution deadline 503 `object_access_timeout`,
+and lost/unconfirmed coordination 503 `object_access_lost`. Provider denial is
+distinguished from local denial and temporary verification failure. Policy/admission
+warnings and safe request Activity events omit private markers and SDK payloads.
+
+The guarantee covers cooperating Blacksmith lifecycle paths. Ordinary metadata
+writers can still edit a resource; the admitted target stays frozen and later
+requests recheck the revision. Connection/process failure can release a lease while
+already-dispatched remote work has an unknown outcome. Cancellation is cooperative;
+callbacks must not ignore it or launch detached work. External privileged Google
+administrators are outside these locks. This is no distributed transaction or
+exactly-once/crash-proof mutation guarantee. Reassess those limits before enabling
+upload/deletion. Credential-remediation issue #4 must be checked independently;
+this foundation requires no real GCP credentials or IAM changes for its tests.
 
 ## Local development and database migrations
 

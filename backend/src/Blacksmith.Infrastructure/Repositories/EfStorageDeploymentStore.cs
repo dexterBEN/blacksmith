@@ -1,10 +1,10 @@
-using System.Buffers.Binary;
-using System.Security.Cryptography;
 using Blacksmith.Application.Interfaces;
 using Blacksmith.Domain.Entities;
 using Blacksmith.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Blacksmith.Application.Exceptions;
+using Npgsql;
 
 namespace Blacksmith.Infrastructure.Repositories;
 
@@ -14,13 +14,24 @@ public sealed class EfStorageDeploymentStore(BlacksmithDbContext db) : IStorageD
     {
         db.ChangeTracker.Clear(); // Each claim/completion must observe the latest committed state.
         var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (db.Database.IsNpgsql())
+        try
         {
-            var key = BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(resourceId.ToByteArray()));
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})", ct);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM resources WHERE "Id"={resourceId} FOR UPDATE""", ct);
+            if (db.Database.IsNpgsql())
+            {
+                var key = ResourceLifecycleLockKey.For(resourceId);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})", ct);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT "Id" FROM resources WHERE "Id"={resourceId} FOR UPDATE""", ct);
+            }
+            return new Transaction(db, transaction);
         }
-        return new Transaction(db, transaction);
+        catch (Exception error)
+        {
+            await transaction.DisposeAsync();
+            if (!ct.IsCancellationRequested && (error is TimeoutException or NpgsqlException { InnerException: TimeoutException } ||
+                error is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.QueryCanceled }))
+                throw new ResourceConflictException("resource_lifecycle_busy", "Resource lifecycle admission timed out; retry explicitly.", 503);
+            throw;
+        }
     }
     public Task<StorageDeployment?> FindAsync(Guid id, CancellationToken ct) => db.StorageDeployments.FirstOrDefaultAsync(x => x.Id == id, ct);
     public Task<StorageDeployment?> FirstForResourceAsync(Guid id, CancellationToken ct) =>
